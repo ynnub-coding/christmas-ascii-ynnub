@@ -25,6 +25,20 @@
   #bar button:focus-visible{outline:1px solid #ffd23c;outline-offset:-6px}
   #bar kbd,#bar span{font:inherit;color:#ffb43c}
   #bar span{color:#7f968a;padding:0 11px}
+  #gift{position:fixed;left:0;top:0;padding:0;border:0;background:none;cursor:pointer;touch-action:manipulation;
+    -webkit-tap-highlight-color:transparent}
+  #gift:focus-visible{outline:1px dashed #ffd23c}
+  #mail{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,7,12,.8);
+    -webkit-tap-highlight-color:transparent}
+  #gift[hidden],#mail[hidden]{display:none}
+  #card{text-align:center;font-family:var(--mono)}
+  #ink{margin:0;text-align:left;font:700 14px/1.3 var(--mono);background:#05070c;color:#fff6dc;cursor:default;
+    font-variant-ligatures:none;user-select:none;-webkit-user-select:none}
+  #read{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #bC{height:44px;margin-top:8px;padding:0 14px;border:0;background:none;color:#a9bfb3;font:12px/1 var(--mono);
+    letter-spacing:.08em;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  #bC::before{content:"[ ";color:#5a7a69} #bC::after{content:" ]";color:#5a7a69}
+  #bC:hover{color:#ffd23c} #bC:focus-visible{outline:1px solid #ffd23c;outline-offset:-6px}
   @media (max-width:760px),(hover:none){#bar kbd,#bar span{display:none}}
   @media (max-width:359px){#bar{gap:0;letter-spacing:.02em}#bar button{padding:0 7px}}
 </style>
@@ -32,21 +46,30 @@
 <body>
 <canvas id="c" role="img"></canvas>
 <div id="safe"></div>
+<button id="gift" type="button" aria-label="Open the gift" hidden></button>
 <div id="bar">
   <span>CLICK = SPARKLES</span>
   <button id="bR" type="button"><kbd>R </kbd>REDECORATE</button>
   <button id="bP" type="button"><kbd>SPACE </kbd><b id="bPt" style="font-weight:inherit">PAUSE</b></button>
   <button id="bS" type="button"><kbd>S </kbd>SAVE PNG</button>
 </div>
+<div id="mail" role="dialog" aria-modal="true" aria-label="A letter" hidden>
+  <div id="card"><pre id="ink" aria-hidden="true"></pre><p id="read"></p><button id="bC" type="button">CLOSE</button></div>
+</div>
 <script>
 'use strict';
 /* ───────────────────────────────────────────────────────────────
-   *  EDIT THIS to change the names or the message
+   *  EDIT THIS to change the greeting or the letter
    ─────────────────────────────────────────────────────────────── */
 const CONFIG = {
-  to: 'Dani',
-  from: 'Jay',
+  to: '',                       // optional name above the greeting
+  from: '',                     // optional name below it
   message: 'Merry Christmas',
+  letter: {                     // inside the gift the arrow points at
+    to: 'to Dani,',
+    text: 'December 27 afternoon, doomsday g?',
+    from: '-jay',
+  },
 };
 
 /* ── motion settings ───────────────────────────────────────────── */
@@ -128,7 +151,9 @@ let baseX=0,baseY=0,treeH=2.4;
 let seed = (Math.random()*1e9)|0;
 let T=0, uptime=0, last=0, paused=false, dirty=true;
 let clock = still||!MOTION.opening ? END : 0;   // where we are in the opening
-let bg,atlas,shadowCv,aw,ah,balls={},msgCv=null,msgPos=null,msgLines=[],safe={t:0,r:0,b:0,l:0};
+let bg,atlas,shadowCv,aw,ah,balls={},arrowCv,msgCv=null,msgPos=null,msgLines=[],safe={t:0,r:0,b:0,l:0};
+let bare=false, giftAt='';                   // bare: leave the arrow out of saved pictures
+const giftBtn=document.getElementById('gift');
 let scene=null, stars=[], flakes=[], sparks=[];
 const ptr = {x:0,y:0,tx:0,ty:0};
 
@@ -237,6 +262,7 @@ function makeScene(){
 
   /* 3 · baubles, spread out so they never pile up */
   const taken=[]; let order=shuffle(['red','blue','gold','pink','silver','violet']), oi=0;
+  const ar=clamp(unit*.066,12,19)/unit;           // keep the arrow's label clear of baubles
   for(const t of tiers){
     const want=[8,7,5,4,2][t.i]; let got=0;
     for(let tries=0;tries<500&&got<want;tries++){
@@ -246,6 +272,7 @@ function makeScene(){
       const v = rand()<.6 ? rnd(.02,.14) : usable*rnd(.5,.72), u=f.j===7?rnd(.22,.94):f.j===2?rnd(.06,.78):rnd(.08,.92);
       const p=onFace(f,u,v,r*.6), s=restXY(p), up=tiers[t.i+1], g=up&&up.faces.find(q=>q.j===f.j);
       if(g && s[1]-r*1.25 < restXY(mix3(g.p0,g.p1,clamp(u,0,1)))[1]+hr*.9) continue;
+      if(Math.abs(s[0]+.2)<ar*2.2+r && s[1]+r>.10-ar*4.6) continue;
       if(taken.some(q=>Math.hypot(s[0]-q[0],s[1]-q[1])<r+q[2]+wc*.9)) continue;
       if([...t.garPts,...(t.i?tiers[t.i-1].garPts:[])].some(q=>{ const e=restXY(q); return Math.hypot(s[0]-e[0],s[1]-e[1])<r+wc*.35; })) continue;
       const ball={p,big,r,c:order[oi++%order.length],at:0,lag:.2}; taken.push([...s,r,ball]); got++;
@@ -333,8 +360,9 @@ function makeScene(){
 
   /* 7 · gifts, listed back to front */
   const wraps=shuffle([['red','gold'],['blue','silver'],['silver','red'],['green','gold'],['pink','silver'],['violet','gold']]);
+  { const i=wraps.findIndex(w=>w[0]==='red'); [wraps[4],wraps[i]]=[wraps[i],wraps[4]]; }          // the letter's gift is always red and gold
   const gifts=[ // x, z, width, depth, height
-    [-.53,.45,.19,.19,.24],[.45,-.53,.17,.17,.30],[-.17,.535,.27,.25,.25],[.545,-.18,.25,.27,.20],[.30,.60,.15,.15,.13]
+    [-.53,.45,.19,.19,.24],[.45,-.53,.17,.17,.30],[-.17,.535,.27,.25,.25],[.545,-.18,.25,.27,.20],[.31,.59,.18,.18,.16]
   ].map(([x,z,w,d,h],i)=>{
     const [c,rib]=wraps[i], b=box(x,z,w,d,0,h), g={x,z,w,d,h,c,rib,faces:[]}, pat=['#=','%+','8:','&~','Xx'][(i+seed)%5];
     for(const key of ['left','right','top']){ const f=b[key]; f.g=new Glyphs(.80); f.key=key;
@@ -431,6 +459,13 @@ function makeBitmaps(){
     balls[k+big]=c;
   }
 
+  // the arrow over the letter's gift, outlined in the background colour so it reads over anything
+  { const f=clamp(unit*.066,12,19)*S, rows=['OPEN ME','||','\\||/','\\/'], c=arrowCv=mk(f*6,f*4.6), g=c.getContext('2d');
+    g.textAlign='center'; g.textBaseline='middle'; g.lineJoin='round'; g.strokeStyle=BG; g.lineWidth=f*.7; g.font=`700 ${f}px ${MONO}`;
+    const y=i=>f*(i?.95+i*.86:.75);
+    rows.forEach((t,i)=>g.strokeText(t,c.width/2,y(i)));
+    rows.forEach((t,i)=>{ g.fillStyle=i?COLORS.gold:COLORS.white; g.fillText(t,c.width/2,y(i)); }); }
+
   // backdrop
   bg=mk(cv.width,cv.height); const b=bg.getContext('2d');
   b.fillStyle=BG; b.fillRect(0,0,bg.width,bg.height);
@@ -499,7 +534,7 @@ function build(){
   const b=bg.getContext('2d');
   for(const s of stars) if(s.fixed&&!s.hide){ b.globalAlpha=s.a*.7; b.drawImage(atlas,s.ch*aw,s.c*ah,aw,ah,s.x*cv.width-aw/2,s.y*cv.height-ah/2,aw,ah); }
   cv.setAttribute('aria-label',`Animated ASCII Christmas tree. ${CONFIG.to?'For '+CONFIG.to+'. ':''}${CONFIG.message}${CONFIG.from?'. From '+CONFIG.from:''}`);
-  dirty=true;
+  sizeLetter(); dirty=true;
 }
 
 /* ── projection ────────────────────────────────────────────────── */
@@ -594,7 +629,9 @@ function render(){
       const x=ox+U*(px*cy-pz*sy+SDX*s), y=oy+U*(px*sy+pz*cy+SDZ*s)*se; i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.fill(); } }
 
   /* trunk and gifts: the camera never leaves this quadrant, so order is fixed */
+  const offer=smooth(8.7,9.3,clock), box=sc.gifts[4];                    // how far the invitation has faded in
   const gift=g=>{ const x0=ox, y0=oy;
+    if(g===box&&offer===1&&!still){ const t=T%2.8; if(t<.56) oy-=U*.035*Math.abs(Math.sin(t/.28*Math.PI))*(1-t*.9); }      // hops now and then
     if(opening){ const q=(clock-g.at)/GIFT_FLY; if(q<=0) return;           // tossed in from outside, with a small bounce
       if(q<1.45){ const out=1.15*Math.max(0,1-q)/Math.hypot(g.x,g.z), b=clamp((q-1)/.45,0,1), up=.72*Math.max(0,1-q*q)+.26*b*(1-b), dx=g.x*out, dz=g.z*out;
         ox+=U*(dx*cy-dz*sy); oy+=U*((dx*sy+dz*cy)*se-up*ce); } }
@@ -635,6 +672,16 @@ function render(){
   }
 
   drawSky(true);
+
+  /* the arrow, and the real button that sits over it and the gift */
+  if(offer>0&&!bare){
+    const top=[box.x,box.h+.05,box.z], x=X(top), y=Y(top), bob=still?0:(.5+.5*Math.sin(T*3.4))*6*S, h=arrowCv.height;
+    alpha(offer); ctx.drawImage(arrowCv,x-arrowCv.width/2,y-h-bob);
+    const w=Math.max(68,box.w*unit*1.9), t=Math.round(y/S-h/S-4), b=Math.round(Y([box.x+box.w/2,0,box.z+box.d/2])/S+8);
+    const at=`translate(${Math.round(x/S-w/2)}px,${t}px)`;
+    if(at!==giftAt){ giftAt=at; giftBtn.style.transform=at; giftBtn.style.width=w+'px'; giftBtn.style.height=b-t+'px'; }
+    if(giftBtn.hidden) giftBtn.hidden=false;
+  }
 
   /* sparkles */
   for(const s of sparks){ if(alpha(s.life)<2) continue; ctx.drawImage(atlas,s.ch*aw,s.c*ah,aw,ah,s.x*S-aw/2,s.y*S-ah/2,aw,ah); }
@@ -695,6 +742,70 @@ function tune(ms){
   else if(Q.before || ++Q.good>10) Q.locked=true;
 }
 
+/* ── the letter: pops out of the gift as an envelope, unfolds, writes itself ── */
+const mail=document.getElementById('mail'), card=document.getElementById('card'), ink=document.getElementById('ink'), bar=document.getElementById('bar');
+const LW=34;                                    // characters per line of writing
+const LETTER=(()=>{ const L=CONFIG.letter, rows=[]; let line='';
+  for(const w of L.text.split(' ')){ if(line&&(line+' '+w).length>LW){ rows.push(line); line=w; } else line=line?line+' '+w:w; } rows.push(line);
+  return ['',[L.to,'#ffd23c'],'','',...rows.map(t=>[t,'#fff6dc']),'','',[L.from.padStart(LW),'#8dffab'],''].map(q=>q||['','']); })();
+const ENVELOPE=String.raw`
+.------------------------.
+|\                      /|
+|  \                  /  |
+|    \              /    |
+|      \    **    /      |
+|        '--**--'        |
+|                        |
+|                        |
+'------------------------'`.trim().split('\n');
+let note=null;                                  // {t0,done,closing} while the letter is showing
+const put=(parent,text,color)=>{ const e=document.createElement('span'); e.textContent=text; e.style.color=color; parent.append(e); };
+function sizeLetter(){ const rows=LETTER.length+2, g=mk(1,1).getContext('2d'); g.font=`700 100px ${MONO}`;
+  const by=g.measureText('0'.repeat(LW+8)).width/100;
+  ink.style.fontSize=clamp(Math.min((W-16)/by,(H-84)/(rows*1.3)),9,19).toFixed(2)+'px'; }
+function drawEnvelope(){ ink.textContent=''; for(const row of ENVELOPE){ for(const part of row.split(/(\*+)/)) if(part) put(ink,part,part[0]==='*'?'#ff3348':'#fff6dc'); ink.append('\n'); } }
+function drawLetter(rows,typed){                // rows unfolded so far, characters written so far
+  ink.textContent='';
+  const stripe=y=>{ for(let x=0;x<LW+8;x+=2) put(ink,'//',(x/2+y)%2?'#ff3348':'#fff6dc'); ink.append('\n'); };
+  const side=y=>put(ink,'//',y%2?'#ff3348':'#fff6dc');
+  stripe(0); let cursor=false;
+  LETTER.slice(0,rows).forEach(([t,c],i)=>{ side(i+1); const body=t.trimStart(), pad=t.length-body.length, n=clamp(typed,0,body.length); typed-=body.length;
+    let line=' '.repeat(pad)+body.slice(0,n); if(body&&n<body.length&&!cursor){ cursor=true; line+='_'; }
+    put(ink,'  '+line.padEnd(LW)+'  ',c||'#fff6dc'); side(i+1); ink.append('\n'); });
+  stripe(rows+1);
+}
+const giftSpot=()=>{ const b=giftBtn.getBoundingClientRect(); return [b.left+b.width/2,b.bottom-b.height*.22]; };
+const fromGift=()=>{ const [x,y]=giftSpot(); return `translate(${x-W/2}px,${y-H/2}px) scale(.08) rotate(-24deg)`; };
+function openLetter(){
+  if(note) return; const [x,y]=giftSpot(); burst(x,y);
+  note={t0:performance.now(),done:false}; mail.hidden=false; bar.inert=giftBtn.inert=true;
+  document.getElementById('read').textContent=[CONFIG.letter.to,CONFIG.letter.text,CONFIG.letter.from].join(' ');
+  bC.style.opacity=0; bC.focus({preventScroll:true});
+  if(still) finishLetter();
+  else { drawEnvelope();
+    mail.animate([{backgroundColor:'rgba(5,7,12,0)'},{backgroundColor:'rgba(5,7,12,.8)'}],{duration:600});
+    card.animate([{transform:fromGift(),opacity:.2},{transform:'translate(0,-7vh) scale(1.08) rotate(4deg)',opacity:1,offset:.68},{transform:'none'}],{duration:850,easing:'cubic-bezier(.25,.6,.3,1)'}); 
+    requestAnimationFrame(writeLetter); }
+}
+const letterLength=LETTER.reduce((s,l)=>s+l[0].trim().length,0);
+function finishLetter(){ note.done=true; drawLetter(LETTER.length,1e9); bC.style.opacity=1; }
+function writeLetter(){
+  if(!note||note.done||note.closing) return;
+  const t=(performance.now()-note.t0)/1000;
+  if(t>1.2){ const rows=Math.min(LETTER.length,1+Math.floor((t-1.2)/.04)), typed=Math.floor((t-1.9)*20);
+    if(typed>=letterLength) return finishLetter();
+    bC.style.opacity=1; drawLetter(rows,typed); }
+  requestAnimationFrame(writeLetter);
+}
+function closeLetter(){
+  if(!note||note.closing) return; note.closing=true;
+  const end=()=>{ mail.hidden=true; bar.inert=giftBtn.inert=false; note=null; };
+  if(still) return end();
+  mail.animate([{backgroundColor:'rgba(5,7,12,.8)'},{backgroundColor:'rgba(5,7,12,0)'}],{duration:320,fill:'forwards'}).id='out';
+  const a=card.animate([{transform:'none',opacity:1},{transform:fromGift(),opacity:.1}],{duration:320,easing:'ease-in',fill:'forwards'});
+  a.onfinish=()=>{ end(); a.cancel(); mail.getAnimations().forEach(q=>q.cancel()); };
+}
+
 /* ── interaction ───────────────────────────────────────────────── */
 function burst(x,y){
   for(let i=0;i<44;i++){ const a=Math.random()*TAU, v=50+Math.random()*200, r=still?10+Math.random()*50:0;
@@ -705,7 +816,7 @@ function burst(x,y){
 function redecorate(){ seed=(Math.random()*1e9)|0; makeScene(); dirty=true; }
 function togglePause(){ paused=!paused; document.getElementById('bPt').textContent=paused?'PLAY':'PAUSE'; dirty=true; }
 function save(){
-  render();
+  bare=true; render(); bare=false; dirty=true;
   cv.toBlob(b=>{ if(!b) return; const a=document.createElement('a'), u=URL.createObjectURL(b);
     a.download='ascii-christmas-tree.png'; a.href=u; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),4000); },'image/png');
 }
@@ -718,7 +829,12 @@ addEventListener('pointercancel',rest);
 document.documentElement.addEventListener('pointerleave',rest);
 for(const [id,fn] of [['bR',redecorate],['bP',togglePause],['bS',save]])
   document.getElementById(id).addEventListener('click',e=>{ fn(); if(e.detail) e.currentTarget.blur(); });
+const bC=document.getElementById('bC');
+giftBtn.addEventListener('click',e=>{ if(e.detail) giftBtn.blur(); openLetter(); });
+bC.addEventListener('click',e=>{ closeLetter(); if(!e.detail) setTimeout(()=>giftBtn.focus(),360); });
+mail.addEventListener('click',e=>{ if(e.target===mail) closeLetter(); else if(e.target!==bC&&note&&!note.done&&!note.closing&&performance.now()-note.t0>1300) finishLetter(); });
 addEventListener('keydown',e=>{
+  if(note){ if(e.key==='Escape') closeLetter(); return; }
   if(e.ctrlKey||e.metaKey||e.altKey||e.repeat) return;
   const onButton=e.target instanceof HTMLButtonElement;
   if(e.code==='Space'){ if(onButton) return; e.preventDefault(); togglePause(); }
