@@ -90,7 +90,8 @@ const shade = (c,l) => `rgb(${Math.min(255,c[0]*l)|0},${Math.min(255,c[1]*l)|0},
 const CHARS = '.,:;\'`-~+=*xoO0%&8#@$XAvVwWYy^|/\\H"·';
 const CHI = {}; [...CHARS].forEach((c,i)=>CHI[c]=i);
 // foliage characters, sparse/dark → dense/bright
-const LEAF = ['.,:\'', ':;~-', '+=~*x', '*xo%=', '%&8#o', '#@8&%$'];
+const LEAF = [':;', '~=-', '+=*', 'xo%', '%&8', '#@&8'];
+const BG = '#05070c';                         // also the colour of the invisible masks
 
 /* ── small maths ───────────────────────────────────────────────── */
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
@@ -117,7 +118,7 @@ let W=0,H=0,S=1,unit=1,cw=6,rh=9,fs=10;      // css px, except S = device scale
 let baseX=0,baseY=0,treeH=2.4;
 let seed = (Math.random()*1e9)|0;
 let T=0, uptime=0, last=0, paused=false, dirty=true;
-let bg,atlas,shadowCv,aw,ah,glow={},balls={},msgCv=null,msgPos=null,safe={t:0,r:0,b:0,l:0};
+let bg,atlas,shadowCv,aw,ah,balls={},msgCv=null,msgPos=null,safe={t:0,r:0,b:0,l:0};
 let scene=null, stars=[], flakes=[], sparks=[];
 const ptr = {x:0,y:0,tx:0,ty:0};
 
@@ -130,9 +131,9 @@ const restXY = p => [(p[0]-p[2])*R2, (p[0]+p[2])*R2*SE0-p[1]*CE0];
 const TEX = 1.25;                             // sheets are a little oversized to stay crisp
 let sheets = [];
 class Glyphs {
-  constructor(){ this.d=[]; this.fix=[]; this.n=0; this.sheet=null; }
-  add(x,y,z,ch,col,a,tw=0){                   // tw = twinkle depth 0..1
-    if(tw){ this.d.push(x,y,z,CHI[ch],CI[col],a,tw,rnd(0,TAU),rnd(.5,1.3)); this.n++; }
+  constructor(size=1){ this.d=[]; this.fix=[]; this.n=0; this.sheet=null; this.size=size; }
+  add(x,y,z,ch,col,a,tw=0,ph=rnd(0,TAU),sp=rnd(.85,2.2)){   // tw = twinkle depth 0..1
+    if(tw){ this.d.push(x,y,z,CHI[ch],CI[col],a,tw,ph,sp); this.n++; }
     else this.fix.push([x,y,z,ch,col,a]); }
   // A, B, C: three points on the face; d0 + d1·depth sets brightness by distance
   seal(A,B,C,d0=1,d1=0){
@@ -144,7 +145,7 @@ class Glyphs {
     x0-=aw*.6; x1+=aw*.6; y0-=ah*.6; y1+=ah*.6;
     const c=mk((x1-x0)*TEX,(y1-y0)*TEX), q=c.getContext('2d'); sheets.push(c);
     q.setTransform(TEX,0,0,TEX,-x0*TEX,-y0*TEX);
-    q.font=`700 ${fs*S}px ${MONO}`; q.textAlign='center'; q.textBaseline='middle';
+    q.font=`700 ${fs*S*this.size}px ${MONO}`; q.textAlign='center'; q.textBaseline='middle';
     G.forEach((g,i)=>{ q.globalAlpha=clamp(g[5]*(d0+d1*(g[0]+g[2])*R2),0,1); q.fillStyle=COLORS[g[4]]; q.fillText(g[3],at[i][0],at[i][1]); });
     const a=restXY(A),b=restXY(B),e=restXY(C);
     const ux=(b[0]-a[0])*px,uy=(b[1]-a[1])*px,vx=(e[0]-a[0])*px,vy=(e[1]-a[1])*px, D=ux*vy-uy*vx;
@@ -153,9 +154,9 @@ class Glyphs {
   }
 }
 // evenly spaced points on a parallelogram; a = origin, b/c = the two edge ends
-function lattice(a,b,c,du,dv,cb){
+function lattice(a,b,c,du,dv,cb,odd=0){
   const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2], vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
-  const nu=Math.max(1,Math.round(restLen(ux,uy,uz)/du)), nv=Math.max(1,Math.round(restLen(vx,vy,vz)/dv));
+  const nu=Math.max(1,Math.round(restLen(ux,uy,uz)/du))|odd, nv=Math.max(1,Math.round(restLen(vx,vy,vz)/dv));
   for(let j=0;j<nv;j++) for(let i=0;i<nu;i++){
     const u=(i+.5)/nu, v=(j+.5)/nv;
     cb(a[0]+ux*u+vx*v, a[1]+uy*u+vy*v, a[2]+uz*u+vz*v, u,v,i,j,nu,nv);
@@ -168,7 +169,7 @@ function makeScene(){
   for(const c of sheets) c.width=c.height=0;     // free the old sheets straight away
   sheets=[];
   const wc=cw/unit, hr=rh/unit;               // one character, in world units
-  const near = (x,y,z,list,d) => { for(const p of list) if(Math.hypot(x-p[0],y-p[1],z-p[2])<(p[3]||d)) return true; return false; };
+  const near = (x,y,z,list) => list.some(p=>Math.hypot(x-p[0],y-p[1],z-p[2])<p[3]);
 
   /* 1 · tiers, bottom to top */
   const k=treeH/2.4;
@@ -210,88 +211,100 @@ function makeScene(){
       for(let i=0;i<n;i++){
         const u=(i+.5)/n, fromCorner=f.j%2?u:1-u;      // odd faces start on a corner
         const v=usable*(t.i===4?.36:.50)-usable*.20*Math.sin(fromCorner*Math.PI/2);
-        const p=onFace(f,u,v,.012); t.garPts.push([...p,wc*.92]);
+        const p=onFace(f,u,v,.012); t.garPts.push([...p,wc*.70]);
         if(run%5===2){ const c=bulbs[((run/5|0)+t.i*2)%6];
           t.lights.push({p,c,ph:rnd(0,TAU),sp:rnd(.7,1.5)}); }
         else f.gar.add(...p,'~*~=*'[run%5],run%2?'gold':'gold2',1.1);
         run++;
       }
-      f.gar.seal(f.p0,f.p1,f.q0,.80,.28);
+      f.gar.seal(f.p0,f.p1,f.q0,.85,.25);
     }
   }
 
   /* 3 · baubles, spread out so they never pile up */
   const taken=[]; let order=['red','blue','gold','pink','silver','violet'].sort(()=>rand()-.5), oi=0;
   for(const t of tiers){
-    const want=[9,8,6,4,2][t.i]; let got=0;
+    const want=[8,7,5,4,2][t.i]; let got=0;
     for(let tries=0;tries<500&&got<want;tries++){
       const f=pick(t.faces); if((f.n[0]+f.n[2])*R2<.25) continue;
       const span=t.topY-t.y0, usable=Math.min(1,(t.coverY-t.y0)/span);
-      const big = rand()<(t.i<3?.45:.15), r=(big?2.0:1.45)*wc;
+      const big = rand()<(t.i<3?.45:.15), r=(big?2.05:1.6)*wc;
       const v = rand()<.6 ? rnd(.02,.14) : usable*rnd(.5,.72), u=f.j===7?rnd(.22,.94):f.j===2?rnd(.06,.78):rnd(.08,.92);
       const p=onFace(f,u,v,r*.6), s=restXY(p), up=tiers[t.i+1], g=up&&up.faces.find(q=>q.j===f.j);
       if(g && s[1]-r*1.25 < restXY(mix3(g.p0,g.p1,clamp(u,0,1)))[1]+hr*.9) continue;
       if(taken.some(q=>Math.hypot(s[0]-q[0],s[1]-q[1])<r+q[2]+wc*.9)) continue;
-      if(t.garPts.some(q=>{ const e=restXY(q); return Math.hypot(s[0]-e[0],s[1]-e[1])<r+wc*.35; })) continue;
+      if([...t.garPts,...(t.i?tiers[t.i-1].garPts:[])].some(q=>{ const e=restXY(q); return Math.hypot(s[0]-e[0],s[1]-e[1])<r+wc*.35; })) continue;
       taken.push([...s,r]); got++;
       t.balls.push({p,big,r,c:order[oi++%order.length]});
     }
     t.balls.sort((a,b)=>a.p[0]+a.p[2]-b.p[0]-b.p[2]);
   }
 
-  /* 4 · needles: neat rows that follow each face, dense where lit */
+  /* 4 · needles: rows that follow each face. Characters alone carry the shading:
+         dense and bright where lit, thin and dim in shade. '/' and '\\' trace the outline. */
+  const hemAt=(t,x)=>{ for(const f of t.faces){ const a=restXY(f.p0), b=restXY(f.p1), lo=Math.min(a[0],b[0]), hi=Math.max(a[0],b[0]);
+    if(x>=lo&&x<=hi&&hi>lo) return lerp(a[1],b[1],(x-a[0])/(b[0]-a[0])); } return -1e9; };
   for(const t of tiers){
-    const blocks=[...t.garPts,...t.balls.map(b=>[b.p[0],b.p[1],b.p[2],b.r+wc*.35])];
+    const up=tiers[t.i+1];
     for(const f of t.faces){
       f.g=new Glyphs();
       const lit=faceLight(f.n,Math.cos(REST),Math.sin(REST));
       const mb=mix3(f.p0,f.p1,.5), mt=mix3(f.q0,f.q1,.5);
-      const slant=restLen(mt[0]-mb[0],mt[1]-mb[1],mt[2]-mb[2]), nr=Math.max(2,Math.round(slant/(hr*.98)));
+      const slant=restLen(mt[0]-mb[0],mt[1]-mb[1],mt[2]-mb[2]), nr=Math.max(2,Math.round(slant/(hr*.80)));
       for(let r=0;r<nr;r++){
-        const v=(r+.35)/nr, a=mix3(f.p0,f.q0,v), b=mix3(f.p1,f.q1,v);
+        const v=(r+.4)/nr, a=mix3(f.p0,f.q0,v), b=mix3(f.p1,f.q1,v);
         if(Math.min(a[1],b[1])>t.coverY+.02) break;
         const len=restLen(b[0]-a[0],b[1]-a[1],b[2]-a[2]), n=Math.max(1,Math.round(len/wc));
         for(let i=0;i<n;i++){
           const u=(i+.5)/n, p=mix3(a,b,u);
-          if(near(...p,blocks,wc*.9)) continue;
-          const zr=(p[0]+p[2])*R2, ao=smooth(.02,.30*k,t.coverY-p[1]);
-          const depth=.5+.5*clamp(zr/.72,-1,1);
-          const hem=r===0;
-          let lum=lit*(.30+.70*ao)*(.60+.40*depth)+rnd(-.07,.07); if(hem) lum+=.2;
-          lum=clamp(lum,0,1);
-          if(!hem && rand()<.05+(1-lum)*.12) continue;
-          const ch = hem ? pick('vVwWYy') : pick(LEAF[Math.min(5,(lum*6)|0)]);
-          const col= hem && rand()<.5 ? 'frost' : 'g'+clamp(Math.round(lum*4.7+rnd(-.45,.45)),0,5);
-          f.g.add(...p,ch,col,(.30+.70*ao)*(hem?1.15:1),rand()<.05?.45:0);
+          if(near(...p,t.garPts)) continue;
+          const s=restXY(p);
+          if(taken.some(q=>Math.hypot((s[0]-q[0])/(q[2]+wc*.28),(s[1]-q[1])/(q[2]*.80+hr*.36))<1)) continue;
+          if(up && s[1]<hemAt(up,s[0])+hr*.50) continue;    // never show half a character
+          const zr=(p[0]+p[2])*R2, ao=smooth(.0,.27*k,t.coverY-p[1]), depth=.5+.5*clamp(zr/.72,-1,1), hem=r===0;
+          const edge = f.j===2&&i===n-1 ? '/' : f.j===7&&i===0 ? '\\' : '';
+          const lum=clamp(lit*(.52+.48*ao)*(.62+.38*depth)+rnd(-.05,.05)+(hem||edge?.2:0),0,1);
+          const lamp=!hem&&!edge&&t.lights.find(q=>Math.hypot(p[0]-q.p[0],p[1]-q.p[1],p[2]-q.p[2])<wc*1.5);
+          const ch = edge||(hem ? pick('vVwW') : pick(LEAF[Math.min(5,(lum*6)|0)]));
+          if(lamp){ f.g.add(...p,ch,lamp.c,.72,.55,lamp.ph+Math.PI,lamp.sp); continue; }     // needles catch the light beside them
+          const col= hem&&rand()<.55 ? 'frost' : 'g'+clamp(Math.round(lum*4.8+rnd(-.4,.4)),0,5);
+          f.g.add(...p,ch,col,edge?1.2:(.66+.34*ao)*(hem?1.15:1),rand()<.04?.45:0);
         }
       }
       f.g.seal(f.p0,f.p1,f.q0,.80,.34);
-      // ragged lower edge for the solid backing
-      const teeth=Math.max(2,Math.round(restLen(f.p1[0]-f.p0[0],0,f.p1[2]-f.p0[2])/(wc*2.4)));
-      f.hem=[];
-      for(let i=0;i<=teeth*2;i++){ const p=mix3(f.p1,f.p0,i/(teeth*2)); if(i%2){ p[1]-=hr*.75; p[0]*=1.015; p[2]*=1.015; } f.hem.push(p); }
+      f.mask=[f.q0,f.q1,[f.p1[0],f.p1[1]-hr*.12,f.p1[2]],[f.p0[0],f.p0[1]-hr*.12,f.p0[2]]];
     }
   }
 
   /* 5 · star: a thick five-point star with raised facets */
-  const star={R:.2,c:[0,2.36*k+.15,0],g:new Glyphs(),f:Array.from({length:10},()=>new Glyphs())};
+  const star={R:.215,c:[0,2.36*k+.16,0],g:new Glyphs(),rim:new Glyphs(.74),f:Array.from({length:10},()=>new Glyphs(.74))};
   {
-    const r=[R2,0,-R2], f=[R2,0,R2], C=star.c, RO=star.R, RI=RO*.45;
+    const r=[R2,0,-R2], f=[R2,0,R2], C=star.c, RO=star.R, RI=RO*.41;
     const at=(p,q,d)=>[C[0]+r[0]*p+f[0]*d, C[1]+q*1.14, C[2]+r[2]*p+f[2]*d];
     const pt=[]; for(let i=0;i<10;i++){ const an=-Math.PI/2+Math.PI+i*Math.PI/5, R=i%2?RI:RO; pt.push([Math.cos(an)*R,Math.sin(an)*R]); }
     star.mid=at(0,0,.075);
-    star.front=pt.map(p=>at(p[0],p[1],0)); star.back=pt.map(p=>at(p[0],p[1],-.05));
+    star.front=pt.map(p=>at(p[0],p[1],0)); 
     star.fn=star.front.map((p,i)=>{ let n=normal(star.mid,p,star.front[(i+1)%10]); return (n[0]+n[2])<0?n.map(v=>-v):n; });
     const inTri=(p,a,b)=>{ const d=a[0]*b[1]-a[1]*b[0], s=(p[0]*b[1]-p[1]*b[0])/d, t=(a[0]*p[1]-a[1]*p[0])/d; return s>=-.001&&t>=-.001&&s+t<=1.02?1-s-t:-1; };
-    const rowQ=hr*.70, arm=RO*.309-hr*.34;
-    for(let j=-9;j<=9;j++) for(let i=-14;i<=14;i++){
-      const p=[i*wc*.94, arm+j*rowQ];
+    const rowQ=hr*.50, arm=RO*.309-hr*.20;
+    for(let j=-14;j<=14;j++) for(let i=-20;i<=20;i++){
+      const p=[i*wc*.72, arm+j*rowQ];
       for(let e=0;e<10;e++){ const h=inTri(p,pt[e],pt[(e+1)%10]); if(h<0) continue;
         const l=faceLight(star.fn[e],Math.cos(REST),Math.sin(REST));
-        star.f[e].add(...at(p[0],p[1],.075*Math.max(0,h)), l>.85?'@':l>.6?'%':'=', l>.85?'goldHi':l>.6?'gold':'gold2', .7+.35*l); break; }
+        star.f[e].add(...at(p[0],p[1],.075*Math.max(0,h)), l>.95?'@':l>.78?'%':'=', l>.95?(rand()<.2?'goldHi':'gold'):l>.78?'gold':'gold2', l>.78?1:.8); break; }
     }
-    for(const [an,m,ch] of [[90,1.55,'+'],[30,1.7,'·'],[150,1.7,'·'],[0,1.75,'+'],[180,1.75,'+'],[-32,1.6,'.'],[212,1.6,'.']])
+    // thickness: a darker row just behind every edge that faces up
+    const rimD=-.05;
+    for(let e=0;e<10;e++){ const a=pt[e], b=pt[(e+1)%10], len=Math.hypot(b[0]-a[0],b[1]-a[1]), mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2;
+      let nx=b[1]-a[1], ny=a[0]-b[0]; if(nx*mx+ny*my<0){ nx=-nx; ny=-ny; } if(ny/len<.25) continue;
+      const n=Math.max(2,Math.round(len/(wc*.70)));
+      for(let i=0;i<n;i++){ const t=(i+.5)/n; star.rim.add(...at(lerp(a[0],b[0],t),lerp(a[1],b[1],t),rimD),'%','goldLo',.8); } }
+    star.rim.seal(at(0,0,rimD),at(.1,0,rimD),at(0,.1,rimD));
+    // rays and a halo, made of characters too
+    for(const [an,m,ch] of [[90,1.5,'+'],[30,1.65,'*'],[150,1.65,'*'],[0,1.75,'+'],[180,1.75,'+'],[-32,1.6,'·'],[212,1.6,'·']])
       star.g.add(...at(Math.cos(an*Math.PI/180)*RO*m,Math.sin(an*Math.PI/180)*RO*m,0),ch,'goldHi',.8,.75);
+    for(let i=0;i<20;i++){ const an=lerp(-28,208,(i+rnd(.2,.8))/20)*Math.PI/180, m=rnd(1.9,2.7);
+      star.g.add(...at(Math.cos(an)*RO*m,Math.sin(an)*RO*m*.8,0),pick('.·:'),'gold',.95-.22*m,.7); }
     star.g.seal(); star.f.forEach((g,e)=>g.seal(star.mid,star.front[e],star.front[(e+1)%10]));
   }
 
@@ -302,22 +315,20 @@ function makeScene(){
     top  :{o:[x0,y1,z1],u:[x1,y1,z1],v:[x0,y1,z0],n:[0,1,0]} }; };
   const trunk=box(0,0,.17,.17,0,.5*k); delete trunk.top;
   for(const key in trunk){ const f=trunk[key]; f.g=new Glyphs();
-    lattice(f.o,f.u,f.v,wc,hr*.95,(x,y,z)=>f.g.add(x,y,z,pick('|H#|'),rand()<.6?'bark':'bark2',.95)); f.g.seal(f.o,f.u,f.v,.8,.2); }
+    lattice(f.o,f.u,f.v,wc,hr*.82,(x,y,z)=>f.g.add(x,y,z,pick(key==='left'?'#H|':'|:|'),rand()<.7?'bark':'bark2',1)); f.g.seal(f.o,f.u,f.v,.8,.2); }
 
   /* 7 · gifts, listed back to front */
   const wraps=[['red','gold'],['blue','silver'],['silver','red'],['green','gold'],['pink','silver'],['violet','gold']].sort(()=>rand()-.5);
   const gifts=[ // x, z, width, depth, height
     [-.53,.45,.19,.19,.24],[.45,-.53,.17,.17,.30],[-.17,.535,.27,.25,.25],[.545,-.18,.25,.27,.20],[.30,.60,.15,.15,.13]
   ].map(([x,z,w,d,h],i)=>{
-    const [c,rib]=wraps[i], b=box(x,z,w,d,0,h), g={x,z,w,d,h,c,rib,faces:[]};
-    for(const key of ['left','right','top']){ const f=b[key]; f.g=new Glyphs(); f.key=key;
+    const [c,rib]=wraps[i], b=box(x,z,w,d,0,h), g={x,z,w,d,h,c,rib,faces:[]}, pat=['#=','%+','8:','&~','Xx'][(i+seed)%5];
+    for(const key of ['left','right','top']){ const f=b[key]; f.g=new Glyphs(.80); f.key=key;
       const mid=n=>i=>n%2? i===(n-1)/2 : (i===n/2||i===n/2-1);
-      lattice(f.o,f.u,f.v,wc*.98,hr*(key==='top'?.8:.92),(px,py,pz,u,v,a,bb,nu,nv)=>{
+      lattice(f.o,f.u,f.v,wc*.80,hr*(key==='top'?.58:.66),(px,py,pz,u,v,a,bb,nu,nv)=>{
         const r=mid(nu)(a) || (key==='top'&&mid(nv)(bb));
-        f.g.add(px,py,pz, r?pick('#H@'):pick(key==='top'?'%&8':key==='left'?'%x&':'+x='), r?rib:c, 1); });
+        f.g.add(px,py,pz, r?(key==='right'?'o':'@'):pat[key==='right'?1:0], r?rib:c, 1); },1);
       f.g.seal(f.o,f.u,f.v,.80,.25);
-      const rp=(s0,s1,t0,t1)=>[[s0,t0],[s1,t0],[s1,t1],[s0,t1]].map(([s,t])=>[0,1,2].map(q=>f.o[q]+(f.u[q]-f.o[q])*s+(f.v[q]-f.o[q])*t));
-      f.quad=rp(0,1,0,1); f.rib=[rp(.38,.62,0,1)]; if(key==='top') f.rib.push(rp(0,1,.38,.62));
       g.faces.push(f);
     }
     g.bow=new Glyphs(); const by=h+hr*.55;
@@ -328,17 +339,19 @@ function makeScene(){
 
   /* 8 · snowy platform */
   const P=R2, th=.1, slab=box(0,0,P*2,P*2,-th,th), ground=new Glyphs();
-  lattice(slab.top.o,slab.top.u,slab.top.v,wc*1.02,hr*.80,(x,y,z,u,v,i,j,nu,nv)=>{
-    const rim=i===0||j===0||i===nu-1||j===nv-1;
+  const shadeAt=(x,z)=>{ const a=(x-z)*R2, b=(x+z)*R2, q=a*.95+b*.31, w=.52*(1-clamp(q,0,1)), c=Math.abs(a*.31-b*.95);   // how deep in the tree's shadow
+    return Math.max(smooth(.66,.30,Math.hypot(a,b)),smooth(w+.12,w-.08,c)*smooth(-.4,-.1,q)); };
+  lattice(slab.top.o,slab.top.u,slab.top.v,wc*1.02,hr*.76,(x,y,z,u,v,i,j,nu,nv)=>{
+    const rim=i===0||j===0||i===nu-1||j===nv-1, sh=shadeAt(x,z);
     if(Math.max(Math.abs(x),Math.abs(z))<.09) return;
-    if(gifts.some(g=>Math.abs(x-g.x)<g.w/2&&Math.abs(z-g.z)<g.d/2)) return;
-    if(rim) ground.add(x,y,z,pick('*%o'),'silver',.8);
-    else if(rand()<.78) ground.add(x,y,z,pick('.:·,*-:+'),rand()<.55?'silver':'ice',rnd(.5,.95),rand()<.05?.7:0);
+    if(gifts.some(g=>Math.abs(x-g.x)<g.w/2+wc*.3&&Math.abs(z-g.z)<g.d/2+wc*.3)) return;
+    if(rim) ground.add(x,y,z,pick('*%o'),'silver',.95);
+    else if(rand()<.93-.45*sh) ground.add(x,y,z,sh>.55?pick('..:'):sh>.2?pick('.:-'):pick(':*+-*'),rand()<.6?'silver':'ice',rnd(.55,.95)*(1-.35*sh),rand()<.05?.7:0);
   });
   ground.seal(slab.top.o,slab.top.u,slab.top.v,.72,.30);
   for(const key of ['left','right']){ const f=slab[key]; f.g=new Glyphs();
-    lattice(f.o,f.u,f.v,wc*1.02,hr*.85,(x,y,z,u,v,i,j,nu,nv)=>{ const cap=j===nv-1;
-      f.g.add(x,y,z,cap?pick('%8&'):pick('#H='),cap?'ice':'slab',cap?.9:.85); });
+    lattice(f.o,f.u,f.v,wc*1.02,hr*.78,(x,y,z,u,v,i,j,nu,nv)=>{ const cap=j===nv-1;
+      f.g.add(x,y,z,cap?pick('%8&'):key==='left'?pick('#H'):pick('=+'),cap?'ice':'slab',cap?1:1); });
     const n=Math.round(restLen(P*2,0,0)/(wc*1.02));
     for(let i=0;i<n;i++) if(rand()<.62){ const u=(i+.5)/n, p=mix3(f.o,f.u,u), L=rand()<.35?2:1;
       for(let q=0;q<L;q++) f.g.add(p[0],-th-hr*(.45+q*.8),p[2],q===L-1?pick('\'v'):'|','ice',.6-.2*q); }
@@ -367,49 +380,27 @@ function makeBitmaps(){
   const a=atlas.getContext('2d'); a.font=`700 ${fs*S}px ${MONO}`; a.textAlign='center'; a.textBaseline='middle';
   CNAMES.forEach((k,r)=>{ a.fillStyle=COLORS[k]; [...CHARS].forEach((ch,c)=>a.fillText(ch,(c+.5)*aw,(r+.5)*ah)); });
 
-  glow={};
-  for(const k of ['red','blue','pink','gold','green','silver','violet','ice']){
-    const c=glow[k]=mk(64,64), g=c.getContext('2d'), [r,gg,b]=RGB[k], q=g.createRadialGradient(32,32,0,32,32,32);
-    q.addColorStop(0,`rgba(${r},${gg},${b},.75)`); q.addColorStop(.25,`rgba(${r},${gg},${b},.28)`); q.addColorStop(1,`rgba(${r},${gg},${b},0)`);
-    g.fillStyle=q; g.fillRect(0,0,64,64);
-  }
-
-  // the tree's shadow: a contact patch tapering to the right, seen from straight above
+  // the tree's shadow: background-coloured, so all it does is dim the snow characters under it
   shadowCv=mk(256,256); { const g=shadowCv.getContext('2d'); g.setTransform(100,0,0,100,110,118);
-    for(let i=0;i<10;i++){ const q=i/9, r=lerp(.72,.20,q), x=.60*q, z=.20*q, o=g.createRadialGradient(x,z,0,x,z,r), a=.40*(1-.45*q);
-      o.addColorStop(0,`rgba(1,4,10,${a})`); o.addColorStop(.5,`rgba(1,4,10,${a*.62})`); o.addColorStop(1,'rgba(1,4,10,0)');
+    for(let i=0;i<10;i++){ const q=i/9, r=lerp(.72,.20,q), x=.60*q, z=.20*q, o=g.createRadialGradient(x,z,0,x,z,r), a=.27*(1-.45*q);
+      o.addColorStop(0,`rgba(5,7,12,${a})`); o.addColorStop(.5,`rgba(5,7,12,${a*.62})`); o.addColorStop(1,'rgba(5,7,12,0)');
       g.fillStyle=o; g.fillRect(x-r,z-r,r*2,r*2); } }
 
-  // baubles are baked whole, so they glide as one rigid piece
+  // baubles: the classic (@), baked whole so each one glides as a single rigid piece
+  const tint=(c,l)=>`rgb(${c.map(v=>Math.round(v+(255-v)*l))})`;
   balls={};
   for(const k of ['red','blue','gold','pink','silver','violet']) for(const big of [false,true]){
-    const rows=big?[3,4,4,3]:[2,3,2], r=(big?2.0:1.45)*cw*S, R=r*1.02, sz=Math.ceil(r*2+fs*S*1.6), c=mk(sz,sz), g=c.getContext('2d'), m=sz/2;
-    g.fillStyle='rgba(2,10,6,.75)'; g.beginPath(); g.arc(m+r*.10,m+r*.16,R*1.12,0,TAU); g.fill();
-    const q=g.createRadialGradient(m-r*.4,m-r*.45,r*.05,m,m,R*1.05);
-    q.addColorStop(0,shade(RGB[k],.72)); q.addColorStop(.55,shade(RGB[k],.42)); q.addColorStop(1,shade(RGB[k],.16));
-    g.fillStyle=q; g.beginPath(); g.arc(m,m,R,0,TAU); g.fill();
-    g.font=`700 ${fs*S}px ${MONO}`; g.textAlign='center'; g.textBaseline='middle';
-    g.fillStyle=COLORS.gold2; g.fillText('"',m,m-r+fs*S*.02);
-    g.save(); g.beginPath(); g.arc(m,m,R,0,TAU); g.clip();
-    const n=rows.length, dy=(r*2)/(n+.1);
-    rows.forEach((w,j)=>{ for(let i=0;i<w;i++){ const x=(i-(w-1)/2)*cw*S*1.02, y=(j-(n-1)/2)*dy;
-      const l=clamp(.66-(x*.8+y)/(r*2.1),0,1);
-      g.fillStyle=shade(RGB[k],.55+l*.6); g.fillText(l>.8?'@':l>.6?'#':l>.42?'%':l>.25?'=':'-',m+x,m+y); } });
-    const q2=g.createRadialGradient(m-r*.38,m-r*.42,0,m-r*.38,m-r*.42,r*.42);
-    q2.addColorStop(0,'rgba(255,255,255,.95)'); q2.addColorStop(.45,'rgba(255,255,255,.5)'); q2.addColorStop(1,'rgba(255,255,255,0)');
-    g.fillStyle=q2; g.fillRect(0,0,sz,sz); g.restore();
+    const f=fs*S*(big?1.34:1), sz=Math.ceil(f*3.4), c=mk(sz,sz), g=c.getContext('2d'), m=sz/2;
+    g.fillStyle=BG; g.beginPath(); g.ellipse(m,m,f*.84,f*.66,0,0,TAU); g.fill();       // invisible mask
+    g.textAlign='center'; g.textBaseline='middle';
+    const put=(ch,size,x,y,col)=>{ g.font=`700 ${f*size}px ${MONO}`; g.fillStyle=col; g.fillText(ch,m+f*x,m+f*y); };
+    put('(',1.5,-.62,0,COLORS[k]); put(')',1.5,.62,0,shade(RGB[k],.72)); put('@',1.12,0,0,tint(RGB[k],.38)); put('"',.9,0,-.80,COLORS.gold2);
     balls[k+big]=c;
   }
 
   // backdrop
   bg=mk(cv.width,cv.height); const b=bg.getContext('2d');
-  b.fillStyle='#05070c'; b.fillRect(0,0,bg.width,bg.height);
-  const cx=baseX*S, cy=(baseY-unit*1.0)*S;
-  let q=b.createRadialGradient(cx,cy,0,cx,cy,unit*2.1*S);
-  q.addColorStop(0,'rgba(22,74,62,.50)'); q.addColorStop(.5,'rgba(12,40,48,.28)'); q.addColorStop(1,'rgba(5,7,12,0)');
-  b.fillStyle=q; b.fillRect(0,0,bg.width,bg.height);
-  b.fillStyle='rgba(120,170,150,.085)'; const d=Math.max(1,S*.9);           // dot matrix
-  for(let y=6;y<H;y+=13) for(let x=5;x<W;x+=10) b.fillRect(Math.round(x*S),Math.round(y*S),d,d);
+  b.fillStyle=BG; b.fillRect(0,0,bg.width,bg.height);
 }
 
 /* ── greeting ──────────────────────────────────────────────────── */
@@ -466,7 +457,7 @@ function build(){
   }
   const used=(treeH*CE0+ABOVE+BELOW)*unit, room=(side?H-safe.t-8-bottom*.72:H-mTop-bottom);
   baseX=safe.l+availW/2; baseY=mTop+Math.max(0,room-used)*.45+(treeH*CE0+ABOVE)*unit;
-  cw=clamp(unit/31,3.7,9); fs=cw/.61; rh=fs*.92;
+  cw=clamp(unit/32,3.6,10); fs=cw/.61; rh=fs*.92;
   makeBitmaps(); makeScene(); if(sky||!stars.length) makeSky();
   const mw=msgCv.width/S, mh=msgCv.height/S;
   for(const s of stars){ const x=s.x*W,y=s.y*H; s.hide = y<safe.t+32 || y>H-bottom+4 || (x>msgPos.x-8&&x<msgPos.x+mw+8&&y>msgPos.y-8&&y<msgPos.y+mh+6); }
@@ -481,7 +472,7 @@ let cy=R2,sy=R2,se=SE0,ce=CE0,ox=0,oy=0,U=1,swayX=0,invH=1,lastQ=-1;
 const X=(p)=>{ const k=p[1]>0?p[1]*invH:0; return ox+U*(p[0]*cy-p[2]*sy+swayX*k*k); };
 const Y=(p)=>oy+U*((p[0]*sy+p[2]*cy)*se-p[1]*ce);
 function faceLight(n,c,s){ const nr=n[0]*c-n[2]*s, nz=n[0]*s+n[2]*c;
-  return .43+.68*Math.max(0,nr*LIGHT[0]+n[1]*LIGHT[1]+nz*LIGHT[2]); }
+  return .60+.54*Math.max(0,nr*LIGHT[0]+n[1]*LIGHT[1]+nz*LIGHT[2]); }
 function poly(pts){ ctx.beginPath(); for(let i=0;i<pts.length;i++) i?ctx.lineTo(X(pts[i]),Y(pts[i])):ctx.moveTo(X(pts[i]),Y(pts[i])); ctx.closePath(); }
 function alpha(a){ const q=a>=1?60:(a*60+.5)|0; if(q!==lastQ){ lastQ=q; ctx.globalAlpha=q/60; } return q; }
 
@@ -497,19 +488,17 @@ function drawGlyphs(g,light){
   const d=g.d, hw=aw/2, hh=ah/2;
   for(let i=0,e=g.n*9;i<e;i+=9){
     const x=d[i],y=d[i+1],z=d[i+2], xr=x*cy-z*sy, zr=x*sy+z*cy, k=y>0?y*invH:0;
-    const a=d[i+5]*light*(g.d0+g.d1*zr)*(1-d[i+6]*(.5+.5*Math.sin(T*d[i+8]*1.7+d[i+7])));
+    const a=d[i+5]*light*(g.d0+g.d1*zr)*(1-d[i+6]*(.5+.5*Math.sin(T*d[i+8]+d[i+7])));
     if(alpha(a)<2) continue;
     ctx.drawImage(atlas,d[i+3]*aw,d[i+4]*ah,aw,ah, ox+U*(xr+swayX*k*k)-hw, oy+U*(zr*se-y*ce)-hh,aw,ah);
   }
 }
 const SDX=.93, SDZ=.30;                        // where shadows fall: right and slightly forward
-function glowAt(k,x,y,r,a){ alpha(a); ctx.drawImage(glow[k],x-r,y-r,r*2,r*2); }
-
 /* ── drawing ───────────────────────────────────────────────────── */
-function drawFace(f,light,color,fill){
-  poly(f.quad||[f.o,f.u,[f.u[0]+f.v[0]-f.o[0],f.u[1]+f.v[1]-f.o[1],f.u[2]+f.v[2]-f.o[2]],f.v]);
-  alpha(1); ctx.fillStyle=shade(RGB[color],fill*light); ctx.fill();
-}
+// Masks hide whatever is behind a surface. They are painted in the background
+// colour, so the only things you can ever see are characters.
+function mask(pts){ poly(pts); alpha(1); ctx.fillStyle=ctx.strokeStyle=BG; ctx.fill(); ctx.lineWidth=S*.6; ctx.stroke(); }
+const quad=f=>f.q||(f.q=[f.o,f.u,[f.u[0]+f.v[0]-f.o[0],f.u[1]+f.v[1]-f.o[1],f.u[2]+f.v[2]-f.o[2]],f.v]);
 function drawSky(front){
   if(!front) for(const s of stars){
     const a=s.a*(.58+.42*Math.sin(T*s.sp+s.ph)); if(s.hide||s.fixed||alpha(a)<2) continue;
@@ -532,57 +521,45 @@ function render(){
   U=unit*S; invH=1/treeH; swayX=m*MOTION.sway*Math.sin(T*TAU/MOTION.swaySecs+1);
   ox=baseX*S; oy=(baseY+m*unit*MOTION.bob*Math.sin(T*TAU/MOTION.bobSecs))*S;
 
-  ctx.globalCompositeOperation='source-over'; lastQ=-1; alpha(1);
+  lastQ=-1; alpha(1);
   ctx.drawImage(bg,0,0);
   drawSky(false);
 
   const sc=scene, L=n=>faceLight(n,cy,sy);
 
   /* platform */
-  for(const key of ['left','right']){ const f=sc.slab[key], l=L(f.n); drawFace(f,l,'slab',.36); drawGlyphs(f.g,l); }
-  drawFace(sc.slab.top,1,'ice2',.34);
+  for(const key of ['left','right']){ const f=sc.slab[key]; mask(quad(f)); drawGlyphs(f.g,L(f.n)); }
+  mask(quad(sc.slab.top));
   drawGlyphs(sc.ground,1);
   alpha(1); ctx.setTransform(U/100,0,0,U*se/100,ox-U*1.10,oy-U*se*1.18); ctx.drawImage(shadowCv,0,0); ctx.setTransform(1,0,0,1,0,0);
-  ctx.fillStyle='#01040a';
+  ctx.fillStyle=BG;
   for(const g of sc.gifts){ alpha(.45); const q=g.h*.55;
     for(const s of [0,q]){ ctx.beginPath(); [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([a,b],i)=>{ const px=g.x+a*g.w*.54,pz=g.z+b*g.d*.54;
       const x=ox+U*(px*cy-pz*sy+SDX*s), y=oy+U*(px*sy+pz*cy+SDZ*s)*se; i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.fill(); } }
 
   /* trunk and gifts: the camera never leaves this quadrant, so order is fixed */
   const gift=g=>{ for(const f of g.faces){ const l=f.key==='top'?1.12:L(f.n);
-      drawFace(f,l,g.c,.36); ctx.fillStyle=shade(RGB[g.rib],.42*l); for(const r of f.rib){ poly(r); ctx.fill(); }
-      drawGlyphs(f.g,l); }
+      mask(quad(f)); drawGlyphs(f.g,l); }
     drawGlyphs(g.bow,1); };
   gift(sc.gifts[0]); gift(sc.gifts[1]);
-  for(const key in sc.trunk){ const f=sc.trunk[key], l=L(f.n); drawFace(f,l,'bark2',.5); drawGlyphs(f.g,l*.9); }
+  for(const key in sc.trunk){ const f=sc.trunk[key]; mask(quad(f)); drawGlyphs(f.g,L(f.n)); }
   gift(sc.gifts[2]); gift(sc.gifts[3]); gift(sc.gifts[4]);
 
   /* tree: each tier is a solid, painted bottom to top, faces already depth-sorted */
   for(const t of sc.tiers){
     for(const f of t.faces){
       const face=f.n[0]*sy*ce+f.n[2]*cy*ce+f.n[1]*se; if(face<=0) continue;
-      const l=L(f.n);
-      ctx.beginPath(); ctx.moveTo(X(f.q0),Y(f.q0)); ctx.lineTo(X(f.q1),Y(f.q1)); for(const p of f.hem) ctx.lineTo(X(p),Y(p)); ctx.closePath();
-      const gy0=Y([0,t.y0,0])+U*t.a*.5*se, gy1=Y([0,Math.min(t.coverY,t.topY),0]);
-      const g=ctx.createLinearGradient(0,gy0,0,gy1); g.addColorStop(0,shade([20,120,62],.52*l)); g.addColorStop(1,shade([4,34,24],.34*l));
-      alpha(1); ctx.fillStyle=g; ctx.fill(); ctx.strokeStyle=g; ctx.lineWidth=S*.6; ctx.stroke();
-      const v=smooth(0,.12,face); drawGlyphs(f.g,l*v); drawGlyphs(f.gar,v);
+      const v=smooth(0,.12,face); mask(f.mask); drawGlyphs(f.g,L(f.n)*v); drawGlyphs(f.gar,v);
     }
     for(const b of t.balls){ const s=balls[b.c+b.big]; alpha(1); ctx.drawImage(s,X(b.p)-s.width/2,Y(b.p)-s.height/2); }
-    ctx.globalCompositeOperation='lighter';
-    for(const b of t.lights){ b.on=.55+.45*Math.sin(T*b.sp+b.ph); glowAt(b.c,X(b.p),Y(b.p),cw*S*2.6,.25+.55*b.on); }
-    ctx.globalCompositeOperation='source-over';
-    for(const b of t.lights){ alpha(.6+.4*b.on); ctx.drawImage(atlas,CHI['@']*aw,CI[b.c]*ah,aw,ah,X(b.p)-aw/2,Y(b.p)-ah/2,aw,ah); }
+    for(const b of t.lights){ alpha(.76+.24*Math.sin(T*b.sp+b.ph)); ctx.drawImage(atlas,CHI['@']*aw,CI[b.c]*ah,aw,ah,X(b.p)-aw/2,Y(b.p)-ah/2,aw,ah); }
   }
 
   /* star */
-  const st=sc.star, pulse=.5+.5*Math.sin(T*TAU/3.6), X0=X(st.mid), Y0=Y(st.mid);
-  ctx.globalCompositeOperation='lighter'; glowAt('gold',X0,Y0,U*(.50+.05*pulse),.42+.30*pulse); ctx.globalCompositeOperation='source-over';
-  alpha(1); for(let i=0;i<10;i++){ const j=(i+1)%10; poly([st.front[i],st.front[j],st.back[j],st.back[i]]); ctx.fillStyle='#6b3d08'; ctx.fill(); ctx.strokeStyle='#6b3d08'; ctx.lineWidth=S*.5; ctx.stroke(); }
-  for(let i=0;i<10;i++){ const j=(i+1)%10, l=L(st.fn[i])*(.92+.16*pulse); poly([st.mid,st.front[i],st.front[j]]);
-    ctx.fillStyle=shade([255,176,34],.52*l*l+.16); ctx.fill(); ctx.strokeStyle=ctx.fillStyle; ctx.stroke(); }
-  for(const g of st.f) drawGlyphs(g,.84+.16*pulse);
-  drawGlyphs(st.g,1);
+  const st=sc.star, pulse=.5+.5*Math.sin(T*TAU/3.6);
+  drawGlyphs(st.rim,.75+.25*pulse); mask(st.front);
+  for(const g of st.f) drawGlyphs(g,.82+.18*pulse);
+  drawGlyphs(st.g,.7+.3*pulse);
 
   drawSky(true);
 
