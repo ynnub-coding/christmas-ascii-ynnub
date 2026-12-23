@@ -41,11 +41,11 @@
 <script>
 'use strict';
 /* ───────────────────────────────────────────────────────────────
-   *  EDIT THIS  (or just add ?to=Ana&from=Sam&msg=... to the URL)
+   *  EDIT THIS to change the names or the message
    ─────────────────────────────────────────────────────────────── */
 const CONFIG = {
-  to: '',                       // e.g. 'Ana'
-  from: '',                     // e.g. 'Sam'
+  to: 'Dani',
+  from: 'Jay',
   message: 'Merry Christmas',
 };
 
@@ -55,7 +55,15 @@ const MOTION = {
   bob: 0.014, bobSecs: 6.5,     // fraction of scene size
   sway: 0.014, swaySecs: 8.5,
   parallax: 1,                  // 0 turns pointer parallax off
+  opening: true,                // false skips the build-up when the page loads
 };
+
+/* ── opening: the tree builds itself once, when the page loads ─────
+   Start times in seconds. The scene settles at END.                 */
+const AT = { ground:.15, trunk:1.1, tier:1.5, garland:3.45, balls:4.3, gifts:5.1, star:6.0, land:6.95, type:7.5 };
+const TIER_GAP=.5, GIFT_FLY=.7, END=9.9;
+const STEPS = [[0,'laying down the snow'],[AT.trunk,'planting the tree'],[AT.tier+.3,'growing the branches'],[AT.garland,'winding the garland'],
+  [AT.balls,'hanging the ornaments'],[AT.gifts,'bringing the gifts'],[AT.star,'placing the star']];
 
 /* ── text helpers (split by visible character so emoji survive) ── */
 const split = s => typeof Intl!=='undefined' && Intl.Segmenter
@@ -103,6 +111,7 @@ const mulberry = a => () => { a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1
 let rand = Math.random;
 const rnd  = (a,b) => a+rand()*(b-a);
 const pick = a => a[(rand()*a.length)|0];
+const shuffle = a => { for(let i=a.length-1;i>0;i--){ const j=(rand()*(i+1))|0; [a[i],a[j]]=[a[j],a[i]]; } return a; };   // same seed, same order
 // length on screen (world units) of a world-space vector, seen at rest
 const restLen = (dx,dy,dz) => Math.hypot((dx-dz)*R2, (dx+dz)*R2*SE0-dy*CE0);
 const normal = (a,b,c) => { const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
@@ -118,7 +127,8 @@ let W=0,H=0,S=1,unit=1,cw=6,rh=9,fs=10;      // css px, except S = device scale
 let baseX=0,baseY=0,treeH=2.4;
 let seed = (Math.random()*1e9)|0;
 let T=0, uptime=0, last=0, paused=false, dirty=true;
-let bg,atlas,shadowCv,aw,ah,balls={},msgCv=null,msgPos=null,safe={t:0,r:0,b:0,l:0};
+let clock = still||!MOTION.opening ? END : 0;   // where we are in the opening
+let bg,atlas,shadowCv,aw,ah,balls={},msgCv=null,msgPos=null,msgLines=[],safe={t:0,r:0,b:0,l:0};
 let scene=null, stars=[], flakes=[], sparks=[];
 const ptr = {x:0,y:0,tx:0,ty:0};
 
@@ -131,8 +141,9 @@ const restXY = p => [(p[0]-p[2])*R2, (p[0]+p[2])*R2*SE0-p[1]*CE0];
 const TEX = 1.25;                             // sheets are a little oversized to stay crisp
 let sheets = [];
 class Glyphs {
-  constructor(size=1){ this.d=[]; this.fix=[]; this.n=0; this.sheet=null; this.size=size; }
+  constructor(size=1){ this.d=[]; this.fix=[]; this.n=0; this.sheet=null; this.size=size; this.raw=clock<END?[]:null; }
   add(x,y,z,ch,col,a,tw=0,ph=rnd(0,TAU),sp=rnd(.85,2.2)){   // tw = twinkle depth 0..1
+    if(this.raw) this.raw.push({x,y,z,ch:CHI[ch],c:CI[col],a,tw,ph,sp,at:0,gone:null});
     if(tw){ this.d.push(x,y,z,CHI[ch],CI[col],a,tw,ph,sp); this.n++; }
     else this.fix.push([x,y,z,ch,col,a]); }
   // A, B, C: three points on the face; d0 + d1·depth sets brightness by distance
@@ -152,6 +163,9 @@ class Glyphs {
     this.sheet={c,x0,y0,w:c.width/TEX,h:c.height/TEX,A,B,C,ax:a[0]*px,ay:a[1]*px,i:[vy/D,-uy/D,-vx/D,ux/D]};
     return this;
   }
+  // opening only: when each character sets off, how long it travels, and how
+  plan(when,dur,fly){ if(!this.raw) return; this.dur=dur; this.fly=fly; this.t0=1e9; this.t1=0;
+    for(const o of this.raw){ o.at=when(o); this.t0=Math.min(this.t0,o.at); this.t1=Math.max(this.t1,o.at+dur); } }
 }
 // evenly spaced points on a parallelogram; a = origin, b/c = the two edge ends
 function lattice(a,b,c,du,dv,cb,odd=0){
@@ -222,7 +236,7 @@ function makeScene(){
   }
 
   /* 3 · baubles, spread out so they never pile up */
-  const taken=[]; let order=['red','blue','gold','pink','silver','violet'].sort(()=>rand()-.5), oi=0;
+  const taken=[]; let order=shuffle(['red','blue','gold','pink','silver','violet']), oi=0;
   for(const t of tiers){
     const want=[8,7,5,4,2][t.i]; let got=0;
     for(let tries=0;tries<500&&got<want;tries++){
@@ -234,8 +248,8 @@ function makeScene(){
       if(g && s[1]-r*1.25 < restXY(mix3(g.p0,g.p1,clamp(u,0,1)))[1]+hr*.9) continue;
       if(taken.some(q=>Math.hypot(s[0]-q[0],s[1]-q[1])<r+q[2]+wc*.9)) continue;
       if([...t.garPts,...(t.i?tiers[t.i-1].garPts:[])].some(q=>{ const e=restXY(q); return Math.hypot(s[0]-e[0],s[1]-e[1])<r+wc*.35; })) continue;
-      taken.push([...s,r]); got++;
-      t.balls.push({p,big,r,c:order[oi++%order.length]});
+      const ball={p,big,r,c:order[oi++%order.length],at:0,lag:.2}; taken.push([...s,r,ball]); got++;
+      t.balls.push(ball);
     }
     t.balls.sort((a,b)=>a.p[0]+a.p[2]-b.p[0]-b.p[2]);
   }
@@ -247,7 +261,7 @@ function makeScene(){
   for(const t of tiers){
     const up=tiers[t.i+1];
     for(const f of t.faces){
-      f.g=new Glyphs();
+      f.g=new Glyphs(); f.lamps=new Glyphs(); f.fill=new Glyphs();         // fill: needles shown only until a decoration takes their place
       const lit=faceLight(f.n,Math.cos(REST),Math.sin(REST));
       const mb=mix3(f.p0,f.p1,.5), mt=mix3(f.q0,f.q1,.5);
       const slant=restLen(mt[0]-mb[0],mt[1]-mb[1],mt[2]-mb[2]), nr=Math.max(2,Math.round(slant/(hr*.80)));
@@ -257,21 +271,21 @@ function makeScene(){
         const len=restLen(b[0]-a[0],b[1]-a[1],b[2]-a[2]), n=Math.max(1,Math.round(len/wc));
         for(let i=0;i<n;i++){
           const u=(i+.5)/n, p=mix3(a,b,u);
-          if(near(...p,t.garPts)) continue;
-          const s=restXY(p);
-          if(taken.some(q=>Math.hypot((s[0]-q[0])/(q[2]+wc*.28),(s[1]-q[1])/(q[2]*.80+hr*.36))<1)) continue;
+          const s=restXY(p), ball=taken.find(q=>Math.hypot((s[0]-q[0])/(q[2]+wc*.28),(s[1]-q[1])/(q[2]*.80+hr*.36))<1), covered=ball||near(...p,t.garPts);
           if(up && s[1]<hemAt(up,s[0])+hr*.50) continue;    // never show half a character
           const zr=(p[0]+p[2])*R2, ao=smooth(.0,.27*k,t.coverY-p[1]), depth=.5+.5*clamp(zr/.72,-1,1), hem=r===0;
           const edge = f.j===2&&i===n-1 ? '/' : f.j===7&&i===0 ? '\\' : '';
           const lum=clamp(lit*(.52+.48*ao)*(.62+.38*depth)+rnd(-.05,.05)+(hem||edge?.2:0),0,1);
-          const lamp=!hem&&!edge&&t.lights.find(q=>Math.hypot(p[0]-q.p[0],p[1]-q.p[1],p[2]-q.p[2])<wc*1.5);
+          const lamp=!covered&&!hem&&!edge&&t.lights.find(q=>Math.hypot(p[0]-q.p[0],p[1]-q.p[1],p[2]-q.p[2])<wc*1.5);
           const ch = edge||(hem ? pick('vVwW') : pick(LEAF[Math.min(5,(lum*6)|0)]));
-          if(lamp){ f.g.add(...p,ch,lamp.c,.72,.55,lamp.ph+Math.PI,lamp.sp); continue; }     // needles catch the light beside them
+          if(lamp) f.lamps.add(...p,ch,lamp.c,.72,.55,lamp.ph+Math.PI,lamp.sp);              // needles catch the light beside them
           const col= hem&&rand()<.55 ? 'frost' : 'g'+clamp(Math.round(lum*4.8+rnd(-.4,.4)),0,5);
-          f.g.add(...p,ch,col,edge?1.2:(.66+.34*ao)*(hem?1.15:1),rand()<.04?.45:0);
+          const to=covered||lamp?f.fill:f.g;
+          to.add(...p,ch,col,edge?1.2:(.66+.34*ao)*(hem?1.15:1),rand()<.04?.45:0);
+          if(ball&&to.raw) to.raw[to.raw.length-1].gone=ball[3];
         }
       }
-      f.g.seal(f.p0,f.p1,f.q0,.80,.34);
+      f.g.seal(f.p0,f.p1,f.q0,.80,.34); f.lamps.seal(f.p0,f.p1,f.q0,.80,.34); f.fill.d0=.80; f.fill.d1=.34; f.fill.fix=null;
       f.mask=[f.q0,f.q1,[f.p1[0],f.p1[1]-hr*.12,f.p1[2]],[f.p0[0],f.p0[1]-hr*.12,f.p0[2]]];
     }
   }
@@ -318,7 +332,7 @@ function makeScene(){
     lattice(f.o,f.u,f.v,wc,hr*.82,(x,y,z)=>f.g.add(x,y,z,pick(key==='left'?'#H|':'|:|'),rand()<.7?'bark':'bark2',1)); f.g.seal(f.o,f.u,f.v,.8,.2); }
 
   /* 7 · gifts, listed back to front */
-  const wraps=[['red','gold'],['blue','silver'],['silver','red'],['green','gold'],['pink','silver'],['violet','gold']].sort(()=>rand()-.5);
+  const wraps=shuffle([['red','gold'],['blue','silver'],['silver','red'],['green','gold'],['pink','silver'],['violet','gold']]);
   const gifts=[ // x, z, width, depth, height
     [-.53,.45,.19,.19,.24],[.45,-.53,.17,.17,.30],[-.17,.535,.27,.25,.25],[.545,-.18,.25,.27,.20],[.30,.60,.15,.15,.13]
   ].map(([x,z,w,d,h],i)=>{
@@ -338,17 +352,18 @@ function makeScene(){
   });
 
   /* 8 · snowy platform */
-  const P=R2, th=.1, slab=box(0,0,P*2,P*2,-th,th), ground=new Glyphs();
+  const P=R2, th=.1, slab=box(0,0,P*2,P*2,-th,th), ground=new Glyphs(), under=new Glyphs();
   const shadeAt=(x,z)=>{ const a=(x-z)*R2, b=(x+z)*R2, q=a*.95+b*.31, w=.52*(1-clamp(q,0,1)), c=Math.abs(a*.31-b*.95);   // how deep in the tree's shadow
     return Math.max(smooth(.66,.30,Math.hypot(a,b)),smooth(w+.12,w-.08,c)*smooth(-.4,-.1,q)); };
   lattice(slab.top.o,slab.top.u,slab.top.v,wc*1.02,hr*.76,(x,y,z,u,v,i,j,nu,nv)=>{
     const rim=i===0||j===0||i===nu-1||j===nv-1, sh=shadeAt(x,z);
     if(Math.max(Math.abs(x),Math.abs(z))<.09) return;
-    if(gifts.some(g=>Math.abs(x-g.x)<g.w/2+wc*.3&&Math.abs(z-g.z)<g.d/2+wc*.3)) return;
+    const g=gifts.find(g=>Math.abs(x-g.x)<g.w/2+wc*.3&&Math.abs(z-g.z)<g.d/2+wc*.3);
+    if(g){ under.add(x,y,z,pick(':*+-'),'silver',.7); if(under.raw) under.raw[under.raw.length-1].gone=g; return; }
     if(rim) ground.add(x,y,z,pick('*%o'),'silver',.95);
     else if(rand()<.93-.45*sh) ground.add(x,y,z,sh>.55?pick('..:'):sh>.2?pick('.:-'):pick(':*+-*'),rand()<.6?'silver':'ice',rnd(.55,.95)*(1-.35*sh),rand()<.05?.7:0);
   });
-  ground.seal(slab.top.o,slab.top.u,slab.top.v,.72,.30);
+  ground.seal(slab.top.o,slab.top.u,slab.top.v,.72,.30); under.d0=.72; under.d1=.30; under.fix=null;
   for(const key of ['left','right']){ const f=slab[key]; f.g=new Glyphs();
     lattice(f.o,f.u,f.v,wc*1.02,hr*.78,(x,y,z,u,v,i,j,nu,nv)=>{ const cap=j===nv-1;
       f.g.add(x,y,z,cap?pick('%8&'):key==='left'?pick('#H'):pick('=+'),cap?'ice':'slab',cap?1:1); });
@@ -357,7 +372,25 @@ function makeScene(){
       for(let q=0;q<L;q++) f.g.add(p[0],-th-hr*(.45+q*.8),p[2],q===L-1?pick('\'v'):'|','ice',.6-.2*q); }
     f.g.seal(f.o,f.u,f.v,.78,.25); }
 
-  scene={tiers,star,trunk,gifts,ground,slab,P,th};
+  /* 9 · the opening: who arrives when (always last, so it never changes the decorations) */
+  if(clock<END){
+    ground.plan(o=>AT.ground+Math.hypot(o.x,o.z)*.75+rnd(0,.3),.5,'fall');
+    under.plan(o=>AT.ground+Math.hypot(o.x,o.z)*.75+rnd(0,.3),.5,'fall');
+    for(const key of ['left','right']) slab[key].g.plan(o=>AT.ground+.4+(P*2-o.x-o.z)*.4+(o.y<-th?.3:0)+rnd(0,.12),.35,'rise');
+    for(const key in trunk) trunk[key].g.plan(o=>AT.trunk+o.y*.8+rnd(0,.08),.3,'rise');
+    for(const t of tiers){
+      t.at=AT.tier+t.i*TIER_GAP;
+      const wind=(x,z)=>AT.garland+t.i*.32+clamp(.5+(t.i%2?-1:1)*(x-z)*R2/(2.84*t.a),0,1)*.34;      // back and forth, climbing
+      const when=o=>t.at+clamp((o.y-t.y0)/(Math.min(t.topY,t.coverY)-t.y0),0,1)*.40+rnd(0,.22);
+      for(const b of t.balls) b.at=AT.balls+b.p[1]/treeH*.75+rnd(0,.3);
+      for(const b of t.lights) b.at=wind(b.p[0],b.p[2])+.04;
+      for(const f of t.faces){ f.g.plan(when,.62,'swirl'); f.fill.plan(when,.62,'swirl'); f.gar.plan(o=>wind(o.x,o.z),.16,'pop'); f.lamps.plan(o=>wind(o.x,o.z)+.04,.16,'pop');
+        for(const o of f.fill.raw) if(!o.gone) o.gone={at:wind(o.x,o.z)}; }
+    }
+    gifts.forEach((g,i)=>{ g.at=AT.gifts+i*.16; g.lag=GIFT_FLY-.12; });
+  }
+
+  scene={tiers,star,trunk,gifts,ground,under,slab,P,th};
 }
 
 /* ── sky ───────────────────────────────────────────────────────── */
@@ -422,9 +455,11 @@ function makeMessage(maxW){
   if(CONFIG.from) wrap(`- ${CONFIG.from} -`,small,'#dcecf8',small*.1);
   const h=lines.reduce((s,l)=>s+l.size*1.5,0), c=mk((maxW+8)*S,(h+4)*S), g=c.getContext('2d');
   g.scale(S,S); g.textBaseline='middle'; g.textAlign='left';
+  msgLines=[];
   let y=2; for(const l of lines){ g.font=`700 ${l.size}px ${MONO}`; g.fillStyle=l.color;
     const ws=l.g.map(x=>g.measureText(x).width+l.sp); let x=(maxW+8-ws.reduce((a,b)=>a+b,0)+l.sp)/2;
-    l.g.forEach((ch,i)=>{ g.fillText(ch,x,y+l.size*.75); x+=ws[i]; }); y+=l.size*1.5; }
+    const xs=[x]; l.g.forEach((ch,i)=>{ g.fillText(ch,x,y+l.size*.75); xs.push(x+=ws[i]); });
+    msgLines.push({y,h:l.size*1.5,xs,n:l.g.length,size:l.size,color:l.color}); y+=l.size*1.5; }
   msgCv=c; return h;
 }
 
@@ -493,11 +528,32 @@ function drawGlyphs(g,light){
     ctx.drawImage(atlas,d[i+3]*aw,d[i+4]*ah,aw,ah, ox+U*(xr+swayX*k*k)-hw, oy+U*(zr*se-y*ce)-hh,aw,ah);
   }
 }
+// opening: a group whose characters are still arriving, drawn one by one
+const SCRAMBLE=[...'*+=%#&@xo:~'].map(c=>CHI[c]);
+function assemble(g,light){
+  const hw=aw/2, hh=ah/2, R=g.raw, step=clock*16|0;
+  for(let i=0;i<R.length;i++){
+    const o=R[i], q=(clock-o.at)/g.dur; if(q<=0||(o.gone&&clock>o.gone.at+(o.gone.lag||0))) continue;
+    let {x,y,z,ch}=o, l=light;
+    if(q<1){
+      const e=(1-q)*(1-q)*(1-q); l=lerp(light,1,e)*smooth(0,.25,q);       // bright in flight, calm once in place
+      if(g.fly==='swirl'){ const a=e*2.7, c=Math.cos(a), s=Math.sin(a), k=1+e*1.1, x0=x; x=(x0*c-z*s)*k; z=(x0*s+z*c)*k; y+=e*.62;
+        l*=.35+.65*smooth(-.5,.25,x*sy+z*cy); if(q<.72) ch=SCRAMBLE[(i+step)%SCRAMBLE.length]; }
+      else if(g.fly==='fall') y+=e*.55; else if(g.fly==='rise') y-=e*.16; else l=1.6-.6*q;
+    }
+    const zr=x*sy+z*cy;
+    if(alpha(o.a*l*(g.d0+g.d1*(q<1?clamp(zr,-1,1):zr))*(1-o.tw*(.5+.5*Math.sin(T*o.sp+o.ph))))<2) continue;
+    ctx.drawImage(atlas,ch*aw,o.c*ah,aw,ah, ox+U*(x*cy-z*sy)-hw, oy+U*(zr*se-y*ce)-hh,aw,ah);
+  }
+}
+function show(g,light){ if(!g.raw||clock>=g.t1) drawGlyphs(g,light); else if(clock>g.t0) assemble(g,light); }
+// the tree waits in low light until the star lands, then lights up from the top down
+const powered = y => clock>=END?1:smooth(0,.4,clock-AT.land-(1-y/treeH)*.6);
 const SDX=.93, SDZ=.30;                        // where shadows fall: right and slightly forward
 /* ── drawing ───────────────────────────────────────────────────── */
 // Masks hide whatever is behind a surface. They are painted in the background
 // colour, so the only things you can ever see are characters.
-function mask(pts){ poly(pts); alpha(1); ctx.fillStyle=ctx.strokeStyle=BG; ctx.fill(); ctx.lineWidth=S*.6; ctx.stroke(); }
+function mask(pts,a=1){ if(a<=0) return; poly(pts); alpha(a); ctx.fillStyle=ctx.strokeStyle=BG; ctx.fill(); ctx.lineWidth=S*.6; ctx.stroke(); }
 const quad=f=>f.q||(f.q=[f.o,f.u,[f.u[0]+f.v[0]-f.o[0],f.u[1]+f.v[1]-f.o[1],f.u[2]+f.v[2]-f.o[2]],f.v]);
 function drawSky(front){
   if(!front) for(const s of stars){
@@ -514,7 +570,7 @@ function drawSky(front){
 }
 
 function render(){
-  const m=still?0:1;
+  const opening=clock<END, m=still?0:smooth(AT.land,AT.land+2.8,clock);      // movement eases in once the star is on
   const yaw=REST+m*(MOTION.turn*Math.PI/180*Math.sin(T*TAU/MOTION.turnSecs)+ptr.x*MOTION.parallax*.07);
   const el=ELEV+m*ptr.y*MOTION.parallax*.045;
   cy=Math.cos(yaw); sy=Math.sin(yaw); se=Math.sin(el); ce=Math.cos(el);
@@ -525,41 +581,58 @@ function render(){
   ctx.drawImage(bg,0,0);
   drawSky(false);
 
-  const sc=scene, L=n=>faceLight(n,cy,sy);
+  const sc=scene, L=n=>faceLight(n,cy,sy), low=lerp(.62,1,powered(0));
 
   /* platform */
-  for(const key of ['left','right']){ const f=sc.slab[key]; mask(quad(f)); drawGlyphs(f.g,L(f.n)); }
-  mask(quad(sc.slab.top));
-  drawGlyphs(sc.ground,1);
-  alpha(1); ctx.setTransform(U/100,0,0,U*se/100,ox-U*1.10,oy-U*se*1.18); ctx.drawImage(shadowCv,0,0); ctx.setTransform(1,0,0,1,0,0);
+  for(const key of ['left','right']){ const f=sc.slab[key]; mask(quad(f),smooth(AT.ground+.3,AT.ground+1,clock)); show(f.g,L(f.n)*low); }
+  mask(quad(sc.slab.top),smooth(AT.ground,AT.ground+.9,clock));
+  show(sc.ground,low); if(opening) assemble(sc.under,low);
+  alpha(smooth(AT.tier+.3,AT.tier+2.2,clock)); ctx.setTransform(U/100,0,0,U*se/100,ox-U*1.10,oy-U*se*1.18); ctx.drawImage(shadowCv,0,0); ctx.setTransform(1,0,0,1,0,0);
   ctx.fillStyle=BG;
-  for(const g of sc.gifts){ alpha(.45); const q=g.h*.55;
+  for(const g of sc.gifts){ if(alpha(opening?.45*smooth(.5,1,(clock-g.at)/GIFT_FLY):.45)<2) continue; const q=g.h*.55;
     for(const s of [0,q]){ ctx.beginPath(); [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([a,b],i)=>{ const px=g.x+a*g.w*.54,pz=g.z+b*g.d*.54;
       const x=ox+U*(px*cy-pz*sy+SDX*s), y=oy+U*(px*sy+pz*cy+SDZ*s)*se; i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.fill(); } }
 
   /* trunk and gifts: the camera never leaves this quadrant, so order is fixed */
-  const gift=g=>{ for(const f of g.faces){ const l=f.key==='top'?1.12:L(f.n);
-      mask(quad(f)); drawGlyphs(f.g,l); }
-    drawGlyphs(g.bow,1); };
+  const gift=g=>{ const x0=ox, y0=oy;
+    if(opening){ const q=(clock-g.at)/GIFT_FLY; if(q<=0) return;           // tossed in from outside, with a small bounce
+      if(q<1.45){ const out=1.15*Math.max(0,1-q)/Math.hypot(g.x,g.z), b=clamp((q-1)/.45,0,1), up=.72*Math.max(0,1-q*q)+.26*b*(1-b), dx=g.x*out, dz=g.z*out;
+        ox+=U*(dx*cy-dz*sy); oy+=U*((dx*sy+dz*cy)*se-up*ce); } }
+    for(const f of g.faces){ const l=f.key==='top'?1.12:L(f.n);
+      mask(quad(f)); drawGlyphs(f.g,l*low); }
+    drawGlyphs(g.bow,low); ox=x0; oy=y0; };
   gift(sc.gifts[0]); gift(sc.gifts[1]);
-  for(const key in sc.trunk){ const f=sc.trunk[key]; mask(quad(f)); drawGlyphs(f.g,L(f.n)); }
+  for(const key in sc.trunk){ const f=sc.trunk[key]; mask(quad(f),smooth(AT.trunk+.1,AT.trunk+.6,clock)); show(f.g,L(f.n)*low); }
   gift(sc.gifts[2]); gift(sc.gifts[3]); gift(sc.gifts[4]);
 
   /* tree: each tier is a solid, painted bottom to top, faces already depth-sorted */
   for(const t of sc.tiers){
-    for(const f of t.faces){
+    const on=powered(t.y0), dim=lerp(.62,1,on);
+    if(opening && clock<AT.balls+1.6){                                   // still being built
+      const grown=clamp((clock-t.at-.38)/.5,0,1); if(clock<t.at) continue;
+      if(grown>0) for(const f of t.faces){ const [a,b,c,d]=f.mask; mask([mix3(d,a,grown),mix3(c,b,grown),c,d]); }
+      for(const f of t.faces){ show(f.g,L(f.n)*dim); show(f.lamps,L(f.n)*dim); assemble(f.fill,L(f.n)*dim); show(f.gar,dim); }
+    } else for(const f of t.faces){
       const face=f.n[0]*sy*ce+f.n[2]*cy*ce+f.n[1]*se; if(face<=0) continue;
-      const v=smooth(0,.12,face); mask(f.mask); drawGlyphs(f.g,L(f.n)*v); drawGlyphs(f.gar,v);
+      const v=smooth(0,.12,face); mask(f.mask); drawGlyphs(f.g,L(f.n)*v*dim); drawGlyphs(f.lamps,L(f.n)*v*dim); drawGlyphs(f.gar,v*dim);
     }
-    for(const b of t.balls){ const s=balls[b.c+b.big]; alpha(1); ctx.drawImage(s,X(b.p)-s.width/2,Y(b.p)-s.height/2); }
-    for(const b of t.lights){ alpha(.76+.24*Math.sin(T*b.sp+b.ph)); ctx.drawImage(atlas,CHI['@']*aw,CI[b.c]*ah,aw,ah,X(b.p)-aw/2,Y(b.p)-ah/2,aw,ah); }
+    for(const b of t.balls){ const s=balls[b.c+b.big]; let k=1, up=0;
+      if(opening){ const q=clamp((clock-b.at)/.45,0,1)-1; if(q<=-1) continue; k=1+2.7*q*q*q+1.7*q*q; up=q*q*.10*U; }    // pops on, slightly too big, then settles
+      alpha(lerp(.72,1,on)); ctx.drawImage(s,X(b.p)-s.width/2*k,Y(b.p)-s.height/2*k-up,s.width*k,s.height*k); }
+    for(const b of t.lights){ if(opening&&clock<b.at) continue; alpha(lerp(.42,.76+.24*Math.sin(T*b.sp+b.ph),on)); ctx.drawImage(atlas,CHI['@']*aw,CI[b.c]*ah,aw,ah,X(b.p)-aw/2,Y(b.p)-ah/2,aw,ah); }
   }
 
   /* star */
   const st=sc.star, pulse=.5+.5*Math.sin(T*TAU/3.6);
-  drawGlyphs(st.rim,.75+.25*pulse); mask(st.front);
-  for(const g of st.f) drawGlyphs(g,.82+.18*pulse);
-  drawGlyphs(st.g,.7+.3*pulse);
+  const down=opening?clamp((clock-AT.star)/(AT.land-AT.star),0,1):1;
+  if(down>0){
+    const y0=oy, c0=cy, s0=sy, e=(1-down)*(1-down);
+    if(down<1){ oy-=U*1.25*e; const a=yaw+e*TAU; cy=Math.cos(a); sy=Math.sin(a); }     // spins once on its way down
+    drawGlyphs(st.rim,.75+.25*pulse); mask(st.front);
+    for(const g of st.f) drawGlyphs(g,.82+.18*pulse);
+    oy=y0; cy=c0; sy=s0;
+    drawGlyphs(st.g,(.7+.3*pulse)*smooth(AT.land,AT.land+.7,clock));
+  }
 
   drawSky(true);
 
@@ -567,11 +640,24 @@ function render(){
   for(const s of sparks){ if(alpha(s.life)<2) continue; ctx.drawImage(atlas,s.ch*aw,s.c*ah,aw,ah,s.x*S-aw/2,s.y*S-ah/2,aw,ah); }
 
   /* greeting and HUD */
-  const fade=smooth(.4,1.8,still?9:uptime);
-  if(fade>0){ alpha(fade*(.90+.10*Math.sin(T*1.1))); ctx.drawImage(msgCv,Math.round(msgPos.x*S),Math.round(msgPos.y*S)); }
+  const mx=Math.round(msgPos.x*S), my=Math.round(msgPos.y*S), breathe=.90+.10*Math.sin(T*1.1);
+  if(!opening){ alpha(breathe); ctx.drawImage(msgCv,mx,my); }
+  else if(clock<AT.star+.5){                                             // terminal-style progress while the tree is built
+    const x=mx+msgCv.width/2, y=my+Math.min(msgCv.height/2,34*S), n=18, done=clamp(clock/AT.star,0,1), k=Math.round(done*n);
+    ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.font=`700 ${12*S}px ${MONO}`; const a=smooth(0,.3,clock)*smooth(AT.star+.5,AT.star+.15,clock);
+    alpha(.75*a); ctx.fillStyle='#8dffab'; ctx.fillText('['+'#'.repeat(k)+'.'.repeat(n-k)+']',x,y+9*S);
+    alpha(.60*a); ctx.fillStyle='#dcecf8'; ctx.fillText('> '+STEPS.filter(q=>clock>=q[0]).pop()[1],x,y-9*S);
+  } else if(clock>AT.type){                                              // then the greeting types itself
+    const all=msgLines.reduce((s,l)=>s+l.n,0); let left=(clock-AT.type)/clamp(all/22,.8,2.2)*all;
+    for(const l of msgLines){ const n=Math.min(l.n,Math.floor(left)); if(left<0) break;
+      const w=Math.round(l.xs[n]*S), y=Math.round(l.y*S), h=Math.min(msgCv.height,Math.round((l.y+l.h)*S))-y;
+      alpha(breathe); if(n) ctx.drawImage(msgCv,0,y,w,h,mx,my+y,w,h);
+      if(n<l.n){ ctx.font=`700 ${l.size*S}px ${MONO}`; ctx.textAlign='left'; ctx.textBaseline='middle'; ctx.fillStyle=l.color; ctx.fillText('_',mx+w,my+(l.y+l.size*.75)*S); }
+      left-=l.n; }
+  }
   const p2=n=>String(n).padStart(2,'0'), sec=Math.floor(uptime);
   ctx.font=`${11*S}px ${MONO}`; ctx.textBaseline='top'; const hy=(safe.t+12)*S;
-  alpha(.55); ctx.textAlign='left'; ctx.fillStyle='#7dff9f'; ctx.fillText('MERRY.EXE / '+(paused?'PAUSED':'LIVE'),(safe.l+14)*S,hy);
+  alpha(.55); ctx.textAlign='left'; ctx.fillStyle='#7dff9f'; ctx.fillText('MERRY.EXE / '+(paused?'PAUSED':clock<AT.land?'BUILDING':'LIVE'),(safe.l+14)*S,hy);
   alpha(.9); ctx.textAlign='right'; ctx.fillStyle='#ffb43c'; ctx.fillText(`* ${p2(Math.floor(sec/60))}:${p2(sec%60)}`,(W-safe.r-14)*S,hy);
   alpha(1);
 }
@@ -581,6 +667,9 @@ function frame(now){
   requestAnimationFrame(frame);
   const raw=now-last; last=now; const dt=clamp(raw/1000,0,.05);
   if(!paused){ T+=dt*(still?.45:1); uptime+=clamp(raw/1000,0,1);
+    if(clock<END){ const was=clock; clock=Math.min(END,clock+clamp(raw/1000,0,.1));
+      if(was<AT.land&&clock>=AT.land&&scene){ const p=scene.star.c; burst(X(p)/S,Y(p)/S); burst(X(p)/S,Y(p)/S); }
+      if(clock>=END) release(); }
     const e=1-Math.exp(-dt*3.2); ptr.x+=((still?0:ptr.tx)-ptr.x)*e; ptr.y+=((still?0:ptr.ty)-ptr.y)*e; }
   if(sparks.length){ const live=[];
     for(const s of sparks){ s.life-=dt*s.fade; if(s.life<=0) continue;
@@ -590,9 +679,14 @@ function frame(now){
   dirty=false; if(scene) render();
   tune(raw);
 }
+// the opening is over: drop what only it needed
+function release(){ if(!scene) return; const s=scene, all=[s.ground,s.under,s.slab.left.g,s.slab.right.g];
+  for(const k in s.trunk) all.push(s.trunk[k].g); for(const g of s.gifts) all.push(g.bow,...g.faces.map(f=>f.g));
+  for(const t of s.tiers) for(const f of t.faces) all.push(f.g,f.gar,f.lamps,f.fill); all.push(s.star.g,s.star.rim,...s.star.f);
+  for(const g of all) g.raw=null; }
 // if a device can't keep up, step the resolution down, but only while that actually helps
 function tune(ms){
-  if(Q.locked||ms>2500||ms<=0) return;
+  if(Q.locked||clock<END||ms>2500||ms<=0) return;
   if(++Q.n<=0) return;                          // skip the first frames after a rebuild
   Q.sum+=ms; if(Q.n<4||Q.sum<1100) return;
   const avg=Q.sum/Q.n; Q.sum=Q.n=0;
@@ -631,7 +725,7 @@ addEventListener('keydown',e=>{
   else if(e.key==='r'||e.key==='R') redecorate();
   else if(e.key==='s'||e.key==='S') save();
 });
-mq.addEventListener&&mq.addEventListener('change',()=>{ still=mq.matches; dirty=true; });
+mq.addEventListener&&mq.addEventListener('change',()=>{ still=mq.matches; if(still&&clock<END){ clock=END; release(); } dirty=true; });
 let rt=0; addEventListener('resize',()=>{ clearTimeout(rt); rt=setTimeout(build,120); });
 
 build(); requestAnimationFrame(t=>{ last=t; frame(t); });
