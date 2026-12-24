@@ -39,19 +39,30 @@
     letter-spacing:.08em;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   #bC::before{content:"[ ";color:#5a7a69} #bC::after{content:" ]";color:#5a7a69}
   #bC:hover{color:#ffd23c} #bC:focus-visible{outline:1px solid #ffd23c;outline-offset:-6px}
+  #go{position:fixed;inset:0;width:100%;height:100%;padding:0;border:0;background:none;cursor:pointer;display:flex;align-items:center;
+    justify-content:center;touch-action:manipulation;-webkit-tap-highlight-color:transparent;outline:none}
+  #go[hidden]{display:none}
+  #go pre{margin:0;padding:0 8px;text-align:center;background:#05070c;font:700 clamp(15px,2.1vmin,20px)/1.25 var(--mono);color:#4bea7d;font-variant-ligatures:none;user-select:none;-webkit-user-select:none}
+  #go b{color:#ffd23c} #go u{text-decoration:none;color:#fff6dc;animation:blink 1.5s steps(1) infinite} #go i{font-style:normal;font-weight:400;color:#7f968a}
+  #go:hover pre,#go:focus-visible pre{color:#93ffb0}
+  @keyframes blink{70%{opacity:.25}}
+  #bar.wait>:not(#bM){display:none}
   @media (max-width:760px),(hover:none){#bar kbd,#bar span{display:none}}
-  @media (max-width:359px){#bar{gap:0;letter-spacing:.02em}#bar button{padding:0 7px}}
+  @media (max-width:479px){#bar{gap:0;letter-spacing:.03em}#bar button{padding:0 8px}#bar s{display:none}}
+  @media (max-width:359px){#bar{font-size:10px;letter-spacing:0}#bar button{padding:0 6px}}
 </style>
 </head>
 <body>
 <canvas id="c" role="img"></canvas>
 <div id="safe"></div>
 <button id="gift" type="button" aria-label="Open the gift" hidden></button>
+<button id="go" type="button" aria-label="Start, with sound" hidden></button>
 <div id="bar">
   <span>CLICK = SPARKLES</span>
   <button id="bR" type="button"><kbd>R </kbd>REDECORATE</button>
   <button id="bP" type="button"><kbd>SPACE </kbd><b id="bPt" style="font-weight:inherit">PAUSE</b></button>
-  <button id="bS" type="button"><kbd>S </kbd>SAVE PNG</button>
+  <button id="bS" type="button"><kbd>S </kbd>SAVE<s style="text-decoration:none"> PNG</s></button>
+  <button id="bM" type="button"><kbd>M </kbd><b id="bMt" style="font-weight:inherit">SOUND</b></button>
 </div>
 <div id="mail" role="dialog" aria-modal="true" aria-label="A letter" hidden>
   <div id="card"><pre id="ink" aria-hidden="true"></pre><p id="read"></p><button id="bC" type="button">CLOSE</button></div>
@@ -66,8 +77,8 @@ const CONFIG = {
   from: '',                     // optional name below it
   message: 'Merry Christmas',
   letter: {                     // inside the gift the arrow points at
-    to: 'to Dani,',
-    text: 'Merry Christmas Dani, Looking forward to our gala, see you on December 27 afternoon!',
+    to: '',                     // optional line above the text
+    text: 'Merry Christmas Dani! Wishing you a happy holiday and a great year ahead.',
     from: '-Jay',
   },
 };
@@ -79,7 +90,11 @@ const MOTION = {
   sway: 0.014, swaySecs: 8.5,
   parallax: 1,                  // 0 turns pointer parallax off
   opening: true,                // false skips the build-up when the page loads
+  tapToStart: true,             // the opening waits for a tap, because browsers allow no sound before one
 };
+
+/* ── sound settings (0 = silent, 1 = normal) ───────────────────── */
+const SOUND = { on:true, music:1, effects:1 };
 
 /* ── opening: the tree evolves once, when the page loads ───────────
    1 · white characters pop up one after another, slowly at first, into a little tree
@@ -208,6 +223,7 @@ function lattice(a,b,c,du,dv,cb,odd=0){
 }
 
 /* ── scene construction ────────────────────────────────────────── */
+let cues=[];                                     // [time, sound] pairs of the opening
 function makeScene(){
   rand = mulberry(seed);
   for(const c of sheets) c.width=c.height=0;     // free the old sheets straight away
@@ -418,7 +434,7 @@ function makeScene(){
 
   /* 9 · the opening: who arrives when (always last, so it never changes the decorations) */
   if(clock<END){
-    const K=5.6, EK=Math.exp(K)-1, side=o=>(o.x-o.z)*R2, high=o=>clamp(o.y/treeH,0,1);
+    cues=[]; const K=5.6, EK=Math.exp(K)-1, side=o=>(o.x-o.z)*R2, high=o=>clamp(o.y/treeH,0,1);
     const typed=u=>AT.draw+(AT.evolve-.4-AT.draw)*Math.log(1+u*EK)/K;               // one at a time, then faster and faster
     const beat=u=>BEATS[Math.min(4,(u*5.2)|0)]+rnd(0,.14), soon=o=>o.at+rnd(.35,.7);
     const line=[], early=new Set();
@@ -428,6 +444,7 @@ function makeScene(){
       if(rand()<(row<1?.6:.38)){ early.add(o); line.push([t.i*1e4+row*10+(row%2?1:-1)*side(o),o,t]); }
       else o.at=lerp(AT.evolve+.1,AT.land-.35,.5*high(o)+.5*rand()); }
     line.sort((a,b)=>a[0]-b[0]).forEach(([,o,t],i)=>{ o.at=typed((i+1)/line.length); if(t){ t.t0=Math.min(t.t0||99,o.at); t.t1=o.at; } });
+    let heard=-1; line.forEach(([,o],i)=>{ if(o.at-heard<lerp(.15,.045,(o.at-AT.draw)/2.4)) return; heard=o.at; const q=i/line.length, x=side(o)*.6; cues.push([o.at,()=>sound.pop(q,x)]); });
     const colour=o=>early.has(o)?beat(.5*high(o)+.5*rand()):soon(o);
     for(const key in trunk) trunk[key].g.plan(null,colour);
     for(const t of tiers){
@@ -443,6 +460,10 @@ function makeScene(){
     for(const key of ['left','right']) slab[key].g.plan(o=>some(o,.55)?1.6+(P*2-o.x-o.z)*.9+rnd(0,.3):lerp(AT.evolve+.1,6.2,rand()),o=>early.has(o)?beat(rand()):soon(o),.25);
     gifts.forEach((g,i)=>{ g.at=4.2+i*.33; g.lag=.4;
       for(const q of [g.bow,...g.faces.map(f=>f.g)]) q.plan(o=>g.at+(.6*o.y/g.h+.4*rand())*.75,o=>o.at+rnd(.45,.7),.25); });
+    BEATS.forEach((t,k)=>cues.push([t,()=>sound.beat(k,(BEATS[k+1]||AT.land)-t)]));
+    for(const t of tiers) for(const b of t.balls) cues.push([b.at,()=>sound.ping(b.p[1]/treeH,b.p[0]*.6)]);
+    for(const g of gifts) cues.push([g.at,()=>sound.thud(g.x*.6)]);
+    cues.push([AT.star,()=>sound.rise(AT.land-AT.star)],[AT.land,()=>sound.land()],[AT.type,()=>sound.greet()]);
     for(const g of [star.rim,...star.f]) g.plan(o=>lerp(AT.star,AT.land-.2,clamp(Math.hypot(side(o),o.y-star.c[1])/star.R*.75+.2*rand(),0,1)),()=>AT.land);
   }
 
@@ -801,7 +822,7 @@ function render(){
   }
   const p2=n=>String(n).padStart(2,'0'), sec=Math.floor(uptime);
   ctx.font=`${11*S}px ${MONO}`; ctx.textBaseline='top'; const hy=(safe.t+12)*S;
-  alpha(.55); ctx.textAlign='left'; ctx.fillStyle='#7dff9f'; ctx.fillText('MERRY.EXE / '+(paused?'PAUSED':clock<AT.evolve?'DRAWING':clock<AT.land?'EVOLVING':'LIVE'),(safe.l+14)*S,hy);
+  alpha(.55); ctx.textAlign='left'; ctx.fillStyle='#7dff9f'; ctx.fillText('MERRY.EXE / '+(paused?'PAUSED':waiting?'READY':clock<AT.evolve?'DRAWING':clock<AT.land?'EVOLVING':'LIVE'),(safe.l+14)*S,hy);
   alpha(.9); ctx.textAlign='right'; ctx.fillStyle='#ffb43c'; ctx.fillText(`* ${p2(Math.floor(sec/60))}:${p2(sec%60)}`,(W-safe.r-14)*S,hy);
   alpha(1);
 }
@@ -810,15 +831,17 @@ function render(){
 function frame(now){
   requestAnimationFrame(frame);
   const raw=now-last; last=now; const dt=clamp(raw/1000,0,.05);
-  if(!paused){ T+=dt*(still?.45:1); uptime+=clamp(raw/1000,0,1);
-    if(clock<END){ const was=clock; clock=Math.min(END,clock+clamp(raw/1000,0,.1));
+  if(!paused){ T+=dt*(still?.45:1); if(!waiting) uptime+=clamp(raw/1000,0,1);
+    if(clock<END&&!waiting){ const was=clock; clock=Math.min(END,clock+clamp(raw/1000,0,.1));
       if(was<AT.land&&clock>=AT.land&&scene){ const p=scene.star.c; burst(X(p)/S,Y(p)/S); burst(X(p)/S,Y(p)/S); }
+      for(const [t,play] of cues) if(t>was&&t<=clock) play();
       if(clock>=END) release(); }
     const e=1-Math.exp(-dt*3.2); ptr.x+=((still?0:ptr.tx)-ptr.x)*e; ptr.y+=((still?0:ptr.ty)-ptr.y)*e; }
   if(sparks.length){ const live=[];
     for(const s of sparks){ s.life-=dt*s.fade; if(s.life<=0) continue;
       if(!still){ s.vy+=190*dt; s.vx*=1-1.1*dt; s.x+=s.vx*dt; s.y+=s.vy*dt; } live.push(s); }
     sparks=live; dirty=true; }
+  sound.step();
   if(paused&&!dirty) return;
   dirty=false; if(scene) render();
   tune(raw);
@@ -827,7 +850,7 @@ function frame(now){
 function release(){ if(!scene) return; const s=scene, all=[s.ground,s.under,s.slab.left.g,s.slab.right.g];
   for(const k in s.trunk) all.push(s.trunk[k].g); for(const g of s.gifts) all.push(g.bow,...g.faces.map(f=>f.g));
   for(const t of s.tiers) for(const f of t.faces) all.push(f.g,f.gar,f.lamps,f.fill); all.push(s.star.g,s.star.rim,...s.star.f);
-  for(const g of all) g.raw=null; }
+  for(const g of all) g.raw=null; cues=[]; }
 // if a device can't keep up, step the resolution down, but only while that actually helps
 function tune(ms){
   if(Q.locked||clock<END||ms>2500||ms<=0) return;
@@ -844,7 +867,7 @@ const mail=document.getElementById('mail'), card=document.getElementById('card')
 const LW=34;                                    // characters per line of writing
 const LETTER=(()=>{ const L=CONFIG.letter, rows=[]; let line='';
   for(const w of L.text.split(' ')){ if(line&&(line+' '+w).length>LW){ rows.push(line); line=w; } else line=line?line+' '+w:w; } rows.push(line);
-  return ['',[L.to,'#ffd23c'],'','',...rows.map(t=>[t,'#fff6dc']),'','',[L.from.padStart(LW),'#8dffab'],''].map(q=>q||['','']); })();
+  return ['',...(L.to?[[L.to,'#ffd23c'],'','']:[]),...rows.map(t=>[t,'#fff6dc']),'','',[L.from.padStart(LW),'#8dffab'],''].map(q=>q||['','']); })();
 const ENVELOPE=String.raw`
 .------------------------.
 |\                      /|
@@ -874,9 +897,9 @@ function drawLetter(rows,typed){                // rows unfolded so far, charact
 const giftSpot=()=>{ const b=giftBtn.getBoundingClientRect(); return [b.left+b.width/2,b.bottom-b.height*.22]; };
 const fromGift=()=>{ const [x,y]=giftSpot(); return `translate(${x-W/2}px,${y-H/2}px) scale(.08) rotate(-24deg)`; };
 function openLetter(){
-  if(note) return; const [x,y]=giftSpot(); burst(x,y);
+  if(note) return; const [x,y]=giftSpot(); burst(x,y); sound.envelope(true);
   note={t0:performance.now(),done:false}; mail.hidden=false; bar.inert=giftBtn.inert=true;
-  document.getElementById('read').textContent=[CONFIG.letter.to,CONFIG.letter.text,CONFIG.letter.from].join(' ');
+  document.getElementById('read').textContent=[CONFIG.letter.to,CONFIG.letter.text,CONFIG.letter.from].filter(Boolean).join(' ');
   bC.style.opacity=0; bC.focus({preventScroll:true});
   if(still) finishLetter();
   else { drawEnvelope();
@@ -885,23 +908,135 @@ function openLetter(){
     requestAnimationFrame(writeLetter); }
 }
 const letterLength=LETTER.reduce((s,l)=>s+l[0].trim().length,0);
-function finishLetter(){ note.done=true; drawLetter(LETTER.length,1e9); bC.style.opacity=1; }
+function finishLetter(){ note.done=true; sound.ding(); drawLetter(LETTER.length,1e9); bC.style.opacity=1; }
 function writeLetter(){
   if(!note||note.done||note.closing) return;
   const t=(performance.now()-note.t0)/1000;
   if(t>1.2){ const rows=Math.min(LETTER.length,1+Math.floor((t-1.2)/.04)), typed=Math.floor((t-1.9)*20);
+    if(!note.open){ note.open=true; sound.unfold(); } if(typed>(note.typed||0)){ note.typed=typed; sound.key(); }
     if(typed>=letterLength) return finishLetter();
     bC.style.opacity=1; drawLetter(rows,typed); }
   requestAnimationFrame(writeLetter);
 }
 function closeLetter(){
-  if(!note||note.closing) return; note.closing=true;
+  if(!note||note.closing) return; note.closing=true; sound.envelope(false);
   const end=()=>{ mail.hidden=true; bar.inert=giftBtn.inert=false; note=null; };
   if(still) return end();
   mail.animate([{backgroundColor:'rgba(5,7,12,.8)'},{backgroundColor:'rgba(5,7,12,0)'}],{duration:320,fill:'forwards'}).id='out';
   const a=card.animate([{transform:'none',opacity:1},{transform:fromGift(),opacity:.1}],{duration:320,easing:'ease-in',fill:'forwards'});
   a.onfinish=()=>{ end(); a.cancel(); mail.getAnimations().forEach(q=>q.cancel()); };
 }
+
+/* ── sound: every note and noise is made here, there are no audio files ──
+   A music box plays three old carols; everything else is in the same key (F), so it always fits. */
+let waiting=MOTION.opening&&MOTION.tapToStart&&!still;       // true while the start screen shows
+const SONGS=[
+  { bpm:104, bar:3, up:12, lead:1, chords:'F F C7 C7/F F F C7 C7/F F Gm C7 F F F C7 C7/F',                      // O Christmas Tree
+    tune:`C4 F4:.75 F4:.25 F4 G4 A4:.75 A4:.25 A4:1.5 A4:.5 G4:.5 A4:.5 Bb4 E4 G4 F4
+          C4 F4:.75 F4:.25 F4 G4 A4:.75 A4:.25 A4:1.5 A4:.5 G4:.5 A4:.5 Bb4 E4 G4 F4:1.5 C5:.5
+          C5:.5 A4:.5 D5:1.5 C5:.5 C5:.5 Bb4:.5 Bb4:1.5 Bb4:.5 Bb4:.5 G4:.5 C5:1.5 Bb4:.5 Bb4:.5 A4:.5 A4
+          C4 F4:.75 F4:.25 F4 G4 A4:.75 A4:.25 A4:1.5 A4:.5 G4:.5 A4:.5 Bb4 E4 G4 F4:2` },
+  { bpm:152, bar:4, up:17, lead:0, bells:true, chords:'C C C C F C D7 G7 C C C C F C G7 C',            // Jingle Bells
+    tune:`E4 E4 E4:2 E4 E4 E4:2 E4 G4 C4:1.5 D4:.5 E4:4 F4 F4 F4:1.5 F4:.5 F4 E4 E4 E4:.5 E4:.5 E4 D4 D4 E4 D4:2 G4:2
+          E4 E4 E4:2 E4 E4 E4:2 E4 G4 C4:1.5 D4:.5 E4:4 F4 F4 F4:1.5 F4:.5 F4 E4 E4 E4:.5 E4:.5 G4 G4 F4 D4 C4:4` },
+  { bpm:88, bar:3, up:5, lead:0, chords:'C C C C G7 G7 C C F F C C F F C C G7 G7 C C C G7 C C',        // Silent Night
+    tune:`G4:1.5 A4:.5 G4 E4:3 G4:1.5 A4:.5 G4 E4:3 D5:2 D5 B4:3 C5:2 C5 G4:3
+          A4:2 A4 C5:1.5 B4:.5 A4 G4:1.5 A4:.5 G4 E4:3 A4:2 A4 C5:1.5 B4:.5 A4 G4:1.5 A4:.5 G4 E4:3
+          D5:2 D5 F5:1.5 D5:.5 B4 C5:3 E5:3 C5 G4 E4 G4:1.5 F4:.5 D4 C4:6` },
+];
+const sound=(()=>{
+  const AC=window.AudioContext||window.webkitAudioContext, any=(a,b)=>a+Math.random()*(b-a);
+  const hz=m=>440*Math.pow(2,(m-69)/12), PC={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  const fit=n=>65+12*Math.floor(n/5)+[0,2,4,7,9][((n%5)+5)%5];            // n-th note of the five-note scale on F
+  let ac=null, on=SOUND.on&&!!AC, master, music, fx, noise, windy, bells=[], timer=0, song=-1, score=[], at=0, t0=0, lastComet=0, lastStar=-1;
+  const live=()=>ac!==null&&on&&!paused&&ac.state==='running';
+
+  /* instruments */
+  function setup(){
+    ac=new AC(); const sr=ac.sampleRate, buffer=(ch,sec,f)=>{ const b=ac.createBuffer(ch,Math.ceil(sec*sr),sr); for(let c=0;c<ch;c++){ const d=b.getChannelData(c); for(let i=0;i<d.length;i++) d[i]=f(i/sr,c); } return b; };
+    const gain=(v,to)=>{ const g=ac.createGain(); g.gain.value=v; g.connect(to); return g; };
+    const comp=ac.createDynamicsCompressor(); comp.threshold.value=-14; comp.knee.value=12; comp.ratio.value=5; comp.attack.value=.004; comp.release.value=.2; comp.connect(ac.destination);
+    master=gain(0,comp); const room=ac.createConvolver(); room.buffer=buffer(2,2.4,t=>any(-1,1)*Math.exp(-t*2.9)*Math.min(1,t*60)); room.connect(gain(.55,master));
+    music=gain(1,master); music.connect(gain(.5,room)); fx=gain(SOUND.effects,master); fx.connect(gain(.6,room));
+    // a music box tine: a pure tone, a few overtones that fade faster, and the two ears a hair out of tune
+    bells=[53,77].map((m,i)=>({m,b:buffer(2,i?2.2:3.4,(t,c)=>{ const w=TAU*hz(m)*t*(c?1.0002:.9998), k=i?1:.6;
+      return Math.min(1,t*700)*Math.min(1,((i?2.2:3.4)-t)*12)*(Math.sin(w)*Math.exp(-t*2.6*k)+.24*Math.sin(w*2)*Math.exp(-t*4.5*k)+.12*Math.sin(w*3.01)*Math.exp(-t*8*k)+.09*Math.sin(w*6.27)*Math.exp(-t*24*k)); })}));
+    noise=buffer(1,2,()=>any(-1,1));
+    const n=ac.createBufferSource(), f=ac.createBiquadFilter(); n.buffer=noise; n.loop=true; f.type='bandpass'; f.frequency.value=420; f.Q.value=.6; n.connect(f); windy=gain(0,fx); f.connect(windy); n.start();
+  }
+  const place=(node,pan,bus)=>{ if(ac.createStereoPanner&&pan){ const p=ac.createStereoPanner(); p.pan.value=clamp(pan,-.9,.9); node.connect(p); p.connect(bus); } else node.connect(bus); };
+  function bell(m,v,t=0,pan=0,bus=fx){           // t: seconds from now
+    const s=ac.createBufferSource(), g=ac.createGain(), k=bells[m<66?0:1]; s.buffer=k.b; s.playbackRate.value=Math.pow(2,(m-k.m)/12); g.gain.value=v;
+    s.connect(g); place(g,pan,bus); s.start(ac.currentTime+Math.max(0,t)); }
+  function chip(m,v,t,len,pan=0,from=m,type='square'){           // a little game-console voice
+    const o=ac.createOscillator(), g=ac.createGain(), f=ac.createBiquadFilter(), a=ac.currentTime+t; o.type=type; o.frequency.setValueAtTime(hz(from),a); o.frequency.exponentialRampToValueAtTime(hz(m),a+Math.min(.035,len/2));
+    f.type='lowpass'; f.frequency.value=Math.min(5200,hz(m)*4); g.gain.setValueAtTime(0,a); g.gain.linearRampToValueAtTime(v,a+.004); g.gain.exponentialRampToValueAtTime(v*.01,a+len);
+    o.connect(f); f.connect(g); place(g,pan,fx); o.start(a); o.stop(a+len+.01); }
+  function hiss(v,t,len,f0,f1,q=1,pan=0,swell=.02,bus=fx){       // filtered noise: snow, paper, sleigh bells, whooshes
+    const s=ac.createBufferSource(), g=ac.createGain(), f=ac.createBiquadFilter(), a=ac.currentTime+Math.max(0,t); s.buffer=noise; s.loop=true; f.type='bandpass'; f.Q.value=q; f.frequency.setValueAtTime(f0,a); f.frequency.exponentialRampToValueAtTime(f1,a+len);
+    g.gain.setValueAtTime(0,a); g.gain.linearRampToValueAtTime(v,a+len*swell); g.gain.exponentialRampToValueAtTime(v*.01,a+len); s.connect(f); f.connect(g); place(g,pan,bus); s.start(a,any(0,1.5)); s.stop(a+len+.01); }
+  function pad(notes,v,t,len,bus=fx){            // a soft chord underneath
+    const f=ac.createBiquadFilter(), g=ac.createGain(), a=ac.currentTime+Math.max(0,t); f.type='lowpass'; f.frequency.value=900; g.gain.setValueAtTime(0,a); g.gain.linearRampToValueAtTime(v,a+Math.min(.5,len*.3)); g.gain.setTargetAtTime(0,a+len*.8,len*.22);
+    f.connect(g); g.connect(bus); for(const m of notes) for(const d of [-4,4]){ const o=ac.createOscillator(); o.type='triangle'; o.frequency.value=hz(m); o.detune.value=d; o.connect(f); o.start(a); o.stop(a+len*2); } }
+
+  /* the music box */
+  function arrange(q){                           // → [[seconds, function], ...] in order
+    const b=60/q.bpm, out=[]; let t=0;
+    for(const w of q.tune.trim().split(/\s+/)){ const [n,d]=w.split(':'), m=PC[n[0]]+(n[1]==='b'?-1:0)+12*(+n.slice(-1)+1)+q.up, strong=(t-q.lead)%q.bar===0; out.push([t*b,x=>bell(m,(strong?.30:.25)*any(.92,1.05),x+any(0,.008),.12,music)]); t+=+(d||1); }
+    const near=(m,lo)=>lo+((m-lo)%12+12)%12;     // the same note, but no lower than lo and less than an octave above it
+    const chord=c=>{ const root=PC[c[0]]+q.up; return {root,tri:[root,root+(/m/.test(c)?3:4),root+(/7/.test(c)?10:7)].map(m=>near(m,57)).sort((x,y)=>x-y)}; };
+    q.chords.split(' ').forEach((c,i)=>{ const [first,then]=c.split('/').map(chord), {root,tri}=then||first, start=q.lead+i*q.bar;             // "C7/F": C7 on the first beat, then F
+      const low=(at,m,v,pan)=>out.push([(start+at)*b,x=>bell(m,v*any(.9,1.1),x+any(0,.01),pan,music)]);
+      const under=(at,c,len)=>{ low(at,near(c.root,41),.10,-.1); low(at,near(c.root,53),.07,-.1); out.push([(start+at)*b,x=>pad(c.tri,.030,x,len*b,music)]); };
+      if(then){ under(0,first,1); under(1,then,q.bar-1); } else under(0,first,q.bar);
+      if(q.bar===3) [1,1.5,2,2.5].forEach((at,j)=>low(at,tri[[1,2,0,1][j]],.085,-.25)); else { low(2,near(root+7,41),.07,-.1); for(const at of [1,3]) for(const m of tri) low(at,m,.07,-.25); }
+      if(q.bells) for(let j=0;j<8;j++) out.push([(start+j/2)*b,x=>hiss((j%2?.010:.020),x,.09,7600,6800,3,.3,.05,music)]); });
+    const total=Math.max(t,q.lead+q.chords.split(' ').length*q.bar)*b; out.push([total+2.2,()=>{}]);      // a breath before the next one
+    return out.sort((x,y)=>x[0]-y[0]);
+  }
+  function step(){                               // once per frame
+    if(!live()) return; const now=ac.currentTime;
+    if(clock>=END){
+      if(at>=score.length){ song=(song+1)%SONGS.length; score=arrange(SONGS[song]); at=0; t0=now+.25; }
+      const late=now-t0-score[at][0]; if(late>.12) t0+=late+.05;                                         // after a hiccup, carry on instead of rushing
+      while(at<score.length&&t0+score[at][0]<now+.3){ score[at][1](t0+score[at][0]-now); at++; }
+      const u=cometAt(); if(u>=0&&u<=1&&now-lastComet>.105){ lastComet=now; bell(fit(Math.round(lerp(14,4,u))+(Math.random()<.4?1:0)),.055,0,Math.cos(u*TAU*2.5+.1)*.6); }
+      const n=Math.floor(T/12); if(T%12>8&&n!==lastStar&&!still){ lastStar=n; hiss(.020,0,1.1,6500,2200,3,-.3,.3); }
+    }
+    music.gain.setTargetAtTime(SOUND.music*(note?.28:.5),now,.25); windy.gain.setTargetAtTime(still?0:.012+.045*wind,now,.3);
+  }
+  const label=()=>{ const loud=on&&(waiting||ac!==null), b=document.getElementById('bM'); document.getElementById('bMt').textContent=loud?'SOUND':'MUTED'; b.setAttribute('aria-label',loud?'Sound is on, switch it off':'Sound is off, switch it on'); if(!AC) b.hidden=true; };
+  function settle(){                             // silent while muted, paused or in a hidden tab
+    if(!ac) return; const want=on&&!paused&&!document.hidden, now=ac.currentTime; clearTimeout(timer); master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(want?.8:0,now,.035);
+    if(want){ if(ac.state!=='running'){ const p=ac.resume(); if(p&&p.catch) p.catch(()=>{}); } } else timer=setTimeout(()=>ac.suspend(),180); }
+  function wake(){ if(!on) return; if(!ac){ setup(); label(); settle(); } else if(ac.state!=='running'&&!paused) settle(); }
+  function toggle(){ if(!AC) return; if(on&&!ac&&!waiting) return wake(); on=!on; if(on&&!waiting) wake(); settle(); label(); }
+
+  const say=f=>(...a)=>{ if(live()) f(...a); };
+  return { step, settle, wake, toggle, label, state:()=>({on,running:live(),song,at}),
+    start(){ if(ac&&on){ chip(84,.05,.03,.09); chip(89,.05,.11,.16); } },
+    // opening
+    pop:say((q,x)=>chip(fit(Math.floor(q*11)+(Math.random()*3|0)),any(.13,.17),0,.07,x,fit(Math.floor(q*11)-4))),
+    beat:say((k,len)=>{ const c=[[65,69,72],[67,70,74],[69,72,76],[70,74,77],[72,76,79]][k], n=k<2?8:6;                  // climbs one step with every pulse
+      for(let i=0;i<n;i++) chip(c[[0,2,1,2][i%4]]+(i%4===3?12:0),.042+.004*k,i*len/n,len/n*1.5,i%2?.3:-.3);
+      pad(c.map(m=>m-12),.035,0,len); bell(c[0]-12,.09); bell(c[0]-24,.07); hiss(.035+.012*k,0,len,500,2600+500*k,1.2,0,.5); }),
+    ping:say((h,x)=>bell(fit(Math.round(6+h*8)),.055,0,x)),
+    thud:say(x=>{ chip(45,.16,0,.13,x,60,'sine'); hiss(.05,0,.10,900,500,1,x); }),
+    rise:say(len=>{ for(let i=0;i<13;i++) bell(fit(i),.05+.007*i,len*Math.pow(i/13,.75),(i%2?.4:-.4)); hiss(.07,0,len,900,7000,1.4,0,.92); }),
+    land:say(()=>{ [41,53,60,65,69,72,77,81].forEach((m,i)=>bell(m,i<2?.10:.15,i*.014,(i%2?.35:-.35))); pad([53,57,60,65],.05,0,2.4); chip(29,.30,0,.6,0,48,'sine'); hiss(.05,0,1.6,8500,5000,.8,0,.01);
+      for(let i=0;i<20;i++) bell(fit(19-i),.085-.002*i,.14+i*.058,Math.sin(i*1.9)*.6); }),                                 // runs down the tree with the colours
+    greet:say(()=>{ const b=.33; [[72,0],[77,1],[77,2],[79,2.5],[77,3],[76,3.5],[74,4],[74,5]].forEach(([m,t])=>bell(m,.15,t*b,.1)); [[1,53],[4,46]].forEach(([t,m])=>{ bell(m,.08,t*b,-.1); bell(m+12,.06,t*b,-.1); pad([m+12,m+16,m+19],.03,t*b,3*b); }); }),
+    // hands
+    chime:say((x,h)=>{ const n=Math.round(2+h*9); [0,2,4].forEach((d,i)=>bell(fit(n+d),.13-.025*i,i*.055,(x-.5)*1.4)); }),       // higher up is a higher note
+    shake:say(()=>{ for(let i=0;i<5;i++) hiss(.07-.008*i,i*.075,.10,7400,6500,2.5,i%2?.4:-.4,.05); for(let i=0;i<6;i++) bell(fit(5+i),.09,.05+i*.06,i*.15-.4); }),
+    shutter:say(()=>{ hiss(.12,0,.035,3200,2000,1); hiss(.10,.09,.05,2200,1400,1); }),
+    // letter
+    envelope:say(up=>{ hiss(.12,0,up?.55:.32,up?700:3200,up?3600:600,1.1,0,.5); if(up) for(let i=0;i<7;i++) bell(fit(5+i),.07,i*.05,i*.1-.3); }),
+    unfold:say(()=>{ for(let i=0;i<9;i++) hiss(any(.10,.20),i*.055+any(0,.02),any(.03,.07),any(2200,5200),any(1800,4200),1.6,any(-.3,.3)); }),
+    key:say(()=>{ hiss(any(.22,.30),0,.030,any(2600,3600),1800,1.4,any(-.15,.15)); chip(any(56,59),.07,0,.035,0,64,'sine'); }),
+    ding:say(()=>{ bell(89,.12); bell(96,.07,.09); }),
+  };
+})();
 
 /* ── interaction ───────────────────────────────────────────────── */
 function burst(x,y){
@@ -910,21 +1045,21 @@ function burst(x,y){
       ch:CHI['*+o@·*'[(Math.random()*6)|0]],c:CI[['gold','goldHi','silver','gold2','pink'][(Math.random()*5)|0]]}); }
   if(sparks.length>400) sparks.splice(0,sparks.length-400);
 }
-function redecorate(){ seed=(Math.random()*1e9)|0; makeScene(); dirty=true; }
-function togglePause(){ paused=!paused; document.getElementById('bPt').textContent=paused?'PLAY':'PAUSE'; dirty=true; }
-function save(){
+function redecorate(){ seed=(Math.random()*1e9)|0; makeScene(); dirty=true; sound.shake(); }
+function togglePause(){ paused=!paused; document.getElementById('bPt').textContent=paused?'PLAY':'PAUSE'; dirty=true; sound.settle(); }
+function save(){ sound.shutter();
   bare=true; render(); bare=false; dirty=true;
   cv.toBlob(b=>{ if(!b) return; const a=document.createElement('a'), u=URL.createObjectURL(b);
     a.download='ascii-christmas-tree.png'; a.href=u; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),4000); },'image/png');
 }
 const aim=e=>{ ptr.tx=clamp(e.clientX/W*2-1,-1,1); ptr.ty=clamp(e.clientY/H*2-1,-1,1); };
 const rest=()=>{ ptr.tx=ptr.ty=0; };
-cv.addEventListener('pointerdown',e=>{ if(e.button) return; burst(e.clientX,e.clientY); });
+cv.addEventListener('pointerdown',e=>{ if(e.button) return; burst(e.clientX,e.clientY); sound.chime(e.clientX/W,1-e.clientY/H); });
 addEventListener('pointermove',aim,{passive:true});
 addEventListener('pointerup',e=>{ if(e.pointerType!=='mouse') rest(); });
 addEventListener('pointercancel',rest);
 document.documentElement.addEventListener('pointerleave',rest);
-for(const [id,fn] of [['bR',redecorate],['bP',togglePause],['bS',save]])
+for(const [id,fn] of [['bR',redecorate],['bP',togglePause],['bS',save],['bM',sound.toggle]])
   document.getElementById(id).addEventListener('click',e=>{ fn(); if(e.detail) e.currentTarget.blur(); });
 const bC=document.getElementById('bC');
 giftBtn.addEventListener('click',e=>{ if(e.detail) giftBtn.blur(); openLetter(); });
@@ -933,13 +1068,41 @@ mail.addEventListener('click',e=>{ if(e.target===mail) closeLetter(); else if(e.
 addEventListener('keydown',e=>{
   if(note){ if(e.key==='Escape') closeLetter(); return; }
   if(e.ctrlKey||e.metaKey||e.altKey||e.repeat) return;
+  if(e.key==='m'||e.key==='M') return sound.toggle();
+  if(waiting){ if((e.code==='Space'||e.key==='Enter')&&!(e.target instanceof HTMLButtonElement)){ e.preventDefault(); begin(); } return; }
   const onButton=e.target instanceof HTMLButtonElement;
   if(e.code==='Space'){ if(onButton) return; e.preventDefault(); togglePause(); }
   else if(e.key==='r'||e.key==='R') redecorate();
   else if(e.key==='s'||e.key==='S') save();
 });
-mq.addEventListener&&mq.addEventListener('change',()=>{ still=mq.matches; if(still&&clock<END){ clock=END; release(); } dirty=true; });
+mq.addEventListener&&mq.addEventListener('change',()=>{ still=mq.matches; if(still&&clock<END){ clock=END; release(); begin(); } dirty=true; });
 let rt=0; addEventListener('resize',()=>{ clearTimeout(rt); rt=setTimeout(build,120); });
+
+/* ── start screen: one tap starts the opening and lets the browser play sound ── */
+const go=document.getElementById('go');
+if(waiting){
+  const line='-'.repeat(22), text=matchMedia('(hover:none)').matches?'     TAP TO START     ':'    CLICK TO START    ';
+  go.innerHTML=String.raw`<pre aria-hidden="true"><b>*</b>
+/^\
+/^<b>o</b>^\
+.${line}.
+|<u>${text}</u>|
+'${line}'
+
+<i>best with sound on</i></pre>`;
+  go.hidden=false; bar.classList.add('wait'); go.focus({preventScroll:true});
+}
+function begin(){                               // also called when there is nothing to wait for any more
+  if(!waiting) return; waiting=false; bar.classList.remove('wait');
+  sound.wake(); if(paused) togglePause(); sound.start();
+  const end=()=>{ go.hidden=true; }; go.blur(); go.style.pointerEvents='none';
+  if(still) end(); else go.firstChild.animate([{opacity:1},{opacity:0}],{duration:260,fill:'forwards'}).onfinish=end;
+}
+go.addEventListener('click',begin);
+// without the start screen, the first tap or key anywhere switches the sound on; it also revives it after a phone call
+for(const type of ['click','keydown']) addEventListener(type,e=>{ if(!waiting&&!(e.target.closest&&e.target.closest('#bM'))&&!/^(m|Escape|Tab)$/i.test(e.key||'')) sound.wake(); },true);
+document.addEventListener('visibilitychange',()=>sound.settle());
+sound.label();
 
 build(); requestAnimationFrame(t=>{ last=t; frame(t); });
 </script>
